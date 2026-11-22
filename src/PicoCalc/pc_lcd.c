@@ -129,11 +129,11 @@ typedef struct
 static CLRIDX clridx[128];
 
 static const MODE *pmode;
-static int scrltop = 0;
-static int xscl = 1;
-static int yscl = 1;
-static int nrow;
-static int nwrap;
+static int xscl = 1;                    // Horizontal pixel size
+static int yscl = 1;                    // Vertical pixel size
+static int scrltop = 0;                 // Top of scrolling region
+static int nrow;                        // Size of scrolling region
+static int nwrap;                       // Bottom of scrolling region
 
 static bool bBlink = false;
 
@@ -666,24 +666,19 @@ static void idxclr (void)
                 }
             }
         }
-    // printf ("idxclr: nclr = %d\n", nclr);
-    // for (int i = 0; i < nclr; ++i) printf ("clridx[%d] = {0x%08X, %d}\n", clridx[i].clr, clridx[i].idx);
     }
 
 static uint8_t findclr (colour_t clr)
     {
-    // printf ("findclr (0x%08X)\n", clr);
     int n1 = -1;
     int n2 = 1 << pmode->ncbt;
     while (n2 > n1 + 1)
         {
         int n3 = (n1 + n2) / 2;
-        // printf ("n3 = %d, clridx[n3].clr = 0x%09X, clridx[n3].idx = %d\n", n3, clridx[n3].clr, clridx[n3].idx);
         if (clr == clridx[n3].clr)      return clridx[n3].idx;
         else if (clr < clridx[n3].clr)  n2 = n3;
         else                            n1 = n3;
         }
-    // printf ("No match found: n1 = %d, n2 = %d\n", n1, n2);
     return 0;
     }
 
@@ -1051,7 +1046,7 @@ void ttx_disprow (const TTX_ROW *pttx, int iRow)
             colour_t fg = curpal[(ttd & 0x7000) >> 12];
             if (bBlink)
                 {
-                if ((iCol == xcsr) && (iRow == ycsr))
+                if (bCsrVis && (iCol == xcsr) && (iRow == ycsr))
                     {
                     bg ^= (colour_t) -1;
                     fg ^= (colour_t) -1;
@@ -1276,7 +1271,8 @@ void hline (int clrop, int xp1, int xp2, int yp)
     xp2 = xscl * (xp2 + 1);
     yp = scrltop + (yp << pmode->yshf);
     if (yp >= nrow) yp -= nrow;
-    uint16_t pix[pmode->gcol];
+    yp += pmode->vmgn;
+    uint16_t pix[SWIDTH];
     for (int i = 0; i < (1 << pmode->yshf); ++i)
         {
         Dsp_SetWindow (xp1, yp, xp2, yp + 1);
@@ -1301,24 +1297,26 @@ void point (int clrop, uint32_t xp, uint32_t yp)
 
 void clrgraph (void)
     {
-    gvl = xscl * gvl;
-    gvr = xscl * gvr;
-    gvt = scrltop + (gvt << pmode->yshf);
-    gvb = scrltop + (gvb << pmode->yshf);
-    if (gvt >= nrow)
+    int cgl = xscl * gvl;
+    int cgr = xscl * gvr;
+    int cgt = scrltop + (gvt << pmode->yshf);
+    int cgb = scrltop + (gvb << pmode->yshf);
+    if (cgt >= nrow)
         {
-        gvt -= nrow;
-        gvb -= nrow;
+        cgt -= nrow;
+        cgb -= nrow;
         }
-    if (gvb <= nrow)
+    cgt += pmode->vmgn;
+    cgb += pmode->vmgn;
+    if (cgb <= nwrap)
         {
-        Dsp_SetAreaColour (gvl, gvt, gvr, gvb, curpal[bakgnd]);
+        Dsp_SetAreaColour (cgl, cgt, cgr, cgb, curpal[bakgnd]);
         }
     else
         {
-        gvb -= nrow;
-        Dsp_SetAreaColour (gvl, gvt, gvr, nrow, curpal[bakgnd]);
-        Dsp_SetAreaColour (gvl, scrltop, gvr, gvb, curpal[bakgnd]);
+        cgb -= nrow;
+        Dsp_SetAreaColour (cgl, cgt, cgr, nwrap, curpal[bakgnd]);
+        Dsp_SetAreaColour (cgl, pmode->vmgn, cgr, cgb, curpal[bakgnd]);
         }
     }
 
@@ -1421,13 +1419,13 @@ void hidecsr (void)
     critical_section_enter_blocking (&cs_csr);
     if ( pmode->ncbt == 3 )
         {
-        if (bBlink)
+        if (bCsrVis)
             {
-            TTX_ROW *pttx = &ttx_disp[yp];
+            TTX_ROW *pttx = &ttx_disp[ycsr];
             uint64_t iChg = pttx->iChg;
-            pttx->iChg = ((uint64_t) 1) << (pmode->tcol - xp - 1);
-            bBlink = false;
-            ttx_disprow (pttx, yp);
+            pttx->iChg = ((uint64_t) 1) << (pmode->tcol - xcsr - 1);
+            bCsrVis = false;
+            ttx_disprow (pttx, ycsr);
             pttx->iChg = iChg;
             }
         }
@@ -1452,17 +1450,17 @@ void showcsr (void)
     else                    nCsrHide |= CSR_INV;
     if ((nCsrHide == 0) && (! bBuffer))
         {
+        critical_section_enter_blocking (&cs_csr);
         if ( pmode->ncbt != 3 )
             {
-            critical_section_enter_blocking (&cs_csr);
             if ( ! bCsrVis )
                 {
                 flipcsr (xp, yp, cursa, cursb);
                 if (yccsr >= 0) flipcsr (8 * xccsr, pmode->thgt * yccsr, cursb, cursb);
-                bCsrVis = true;
                 }
-            critical_section_exit (&cs_csr);
             }
+        bCsrVis = true;
+        critical_section_exit (&cs_csr);
         }
     }
 
