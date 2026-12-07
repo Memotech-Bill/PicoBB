@@ -15,11 +15,16 @@ PICOCALC_SHELL_TAKES_ARGS("bbcbasic");
 
 // Started from the shell as "bbcbasic name": the program is run at once
 // (LOAD and RUN, typed for you), and when it ends without an error,
-// BASIC goes back to the shell.  An error, Escape or STOP leaves you
-// at the prompt.
-bool shell_pending = false;	// the RUN not yet reached
-bool shell_running = false;	// that RUN's program is running
+// BASIC goes back to the shell (see osline).  An error, Escape or STOP
+// leaves you at the prompt.
+static bool shell_pending = false;	// LOAD and RUN not yet read
+static bool shell_running = false;	// RUN's program is running
 static void shell_args (void);
+void osshut (void *);
+register signed char *esi asm ("r10");	// BASIC's program pointer, as in BBC.h
+#ifndef TSTOP
+#define TSTOP	-6		// BASIC's STOP token, as in BBC.h
+#endif
 #endif
 
 #ifndef KBD_STDIN
@@ -1328,6 +1333,33 @@ void osline (char *buffer)
 	static int empty = 0;
 	int current = empty;
 	char *eol = buffer;
+#ifdef PICOCALC_SHELL
+	// The prompt reads its lines from one place in BASIC, a program's
+	// INPUT from others.  The first line typed for the shell (LOAD) shows
+	// where the prompt is; once RUN has started the program, the prompt
+	// asking again with no error since means the program ended
+	static void *prompt_site;
+	static int typed;
+	void *site = __builtin_return_address (0);
+	if (shell_pending)
+	    {
+		prompt_site = site;
+		if (++typed == 2)	// the RUN
+		    {
+			shell_pending = false;
+			shell_running = true;
+		    }
+	    }
+	else if (shell_running && site == prompt_site)
+	    {
+		shell_running = false;
+		if (esi[-1] != TSTOP)	// ended, not stopped
+		    {
+			osshut (NULL);
+			picocalc_shell_exit ();
+		    }
+	    }
+#endif
 	char *p = buffer;
 	*buffer = 0x0D;
 #if HAVE_MODEM

@@ -22,9 +22,6 @@ int range1 (char);		// Test char for valid in a variable name
 signed char nxt (void);	// Skip spaces, handle line continuation
 void check (void);		// Check for running out of memory
 void error (int, const char*);	// Process an error
-#ifdef PICOCALC_SHELL
-extern bool shell_pending, shell_running; // see bbpico.c
-#endif
 void outchr (unsigned char);	// Output a character
 void text (const char *);	// Output NUL-terminated string
 unsigned short report (void);	// Build an error string in accs
@@ -1261,26 +1258,17 @@ static void xeq_TSTOP (void)
         text (accs);
         }
     crlf ();
-#ifdef PICOCALC_SHELL
-    shell_running = false;
-#endif
     error (256, NULL);
     }
 
 static void xeq_TEND (void)
     {
     osshut (0);
-#ifdef PICOCALC_SHELL
-    if (shell_running) error (-1, NULL); // back to the shell, as QUIT
-#endif
     error (256, NULL);
     }
 
 static void xeq_NULL (void)
     {
-#ifdef PICOCALC_SHELL
-    if (shell_running) error (-1, NULL); // back to the shell, as QUIT
-#endif
     error (256, NULL);
     }
 
@@ -1940,10 +1928,6 @@ static void xeq_THIMEML (void)
 
 static void xeq_TRUN (void)
     {
-#ifdef PICOCALC_SHELL
-    shell_running = shell_pending;
-    shell_pending = false;
-#endif
     if (!termq ())
         {
         VAR v = exprs ();
