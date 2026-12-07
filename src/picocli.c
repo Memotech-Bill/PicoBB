@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include "bbccon.h"
 #include "picocli.h"
+#include "lfswrap.h"   // fopen and the rest on the card (FatFs) or flash (LittleFS)
 #ifdef PICO
 #ifndef PICO_GUI
 #define HAVE_MODEM  1
