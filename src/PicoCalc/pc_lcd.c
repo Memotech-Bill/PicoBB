@@ -12,6 +12,7 @@
 #include "vducmd.h"
 #include "periodic.h"
 #include "qspi.h"
+#include "lfswrap.h"   // fopen and fwrite on the card, not newlib's (which has no filesystem)
 
 #include "font_tt.h"
 
