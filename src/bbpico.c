@@ -11,6 +11,15 @@
 
 #ifdef PICOCALC_SHELL
 #include "picocalc_shell.h"
+PICOCALC_SHELL_TAKES_ARGS("bbcbasic");
+
+// Started from the shell as "bbcbasic name": the program is run at once
+// (LOAD and RUN, typed for you), and when it ends without an error,
+// BASIC goes back to the shell.  An error, Escape or STOP leaves you
+// at the prompt.
+bool shell_pending = false;	// the RUN not yet reached
+bool shell_running = false;	// that RUN's program is running
+static void shell_args (void);
 #endif
 
 #ifndef KBD_STDIN
@@ -1303,6 +1312,9 @@ void oswrch (unsigned char vdu)
 // Prepare for outputting an error message:
 void reset (void)
     {
+#ifdef PICOCALC_SHELL
+	shell_pending = shell_running = false;	// an error: stay in BASIC
+#endif
 	vduq[10] = 0;	// Flush VDU queue
 	keyptr = NULL;	// Cancel *KEY expansion
 	optval = 0;	// Cancel I/O redirection
@@ -3038,6 +3050,10 @@ void *main_init (int argc, char *argv[])
 		*szAutoRun = '\0';
 	    }
 
+#ifdef PICOCALC_SHELL
+	if (immediate == (void *) 1) shell_args ();
+#endif
+
 #ifdef PICO
 	strcpy(szTempDir, "/tmp");
 	strcpy(szUserDir, "/user");
@@ -3135,3 +3151,39 @@ int main (int argc, char* argv[])
 	int exitcode = entry (immediate);
     main_term (exitcode);
     }
+
+#ifdef PICOCALC_SHELL
+// What the shell gave: start in the user's directory, put the words in
+// @cmd$, and LOAD and RUN the first, if any
+static void shell_args (void)
+    {
+	static char text[PICOCALC_SHELL_ARGS_SIZE];
+	char prog[256];
+	picocalc_shell_args_t args;
+	FILE *file = fopen (PICOCALC_SHELL_ARGS_FILE, "rb");
+	if (file == NULL) return;
+	size_t n = fread (text, 1, sizeof (text), file);
+	fclose (file);
+	remove (PICOCALC_SHELL_ARGS_FILE);
+	if (! picocalc_shell_args_parse (text, n, "bbcbasic", &args)) return;
+	chdir (args.dir);
+	if (args.argc < 1) return;
+	if (! picocalc_shell_args_path (&args, args.words, prog, sizeof (prog))) return;
+	// @cmd$: the program, then the rest of the words, as on other platforms
+	const char *w = args.words;
+	strncpy (szCmdLine, prog, 255);
+	szCmdLine[255] = 0;
+	for (int i = 1; i < args.argc; i++)
+	    {
+		w += strlen (w) + 1;
+		if (strlen (szCmdLine) + 1 + strlen (w) > 255) break;
+		strcat (szCmdLine, " ");
+		strcat (szCmdLine, w);
+	    }
+	const char *p;
+	for (p = "LOAD \""; *p; p++) putkey (*p);
+	for (p = prog; *p; p++) putkey (*p);
+	for (p = "\"\rRUN\r"; *p; p++) putkey (*p);
+	shell_pending = true;
+    }
+#endif
