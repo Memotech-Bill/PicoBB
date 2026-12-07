@@ -10,7 +10,7 @@ PRINT "3: WPA2_MIXED_PSK"
 PRINT "4: WPA3_SAE_AES_PSK"
 PRINT "5: WPA3_WPA2_AES_PSK"
 INPUT "Select method", auth%
-IF auth% <= UBOUND(authlist%()) THEN auth% = authlist%(auth%)
+IF auth% <= DIM(authlist%(),1) THEN auth% = authlist%(auth%)
 LOCAL ccode$, cc1%, cc2%
 INPUT "Country Code (2 letters)", ccode$
 cc1% = ASC(LEFT$(ccode$, 1))
