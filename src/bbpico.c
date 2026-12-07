@@ -9,6 +9,10 @@
 *       Version 0.45a, 03-Sep-2023                                 *
 \******************************************************************/
 
+#ifdef PICOCALC_SHELL
+#include "picocalc_shell.h"
+#endif
+
 #ifndef KBD_STDIN
 #ifdef PICO_GUI
 #define KBD_STDIN   0
@@ -2703,6 +2707,12 @@ void main_term (int exitcode)
 		SetConsoleMode (GetStdHandle(STD_INPUT_HANDLE), orig_stdin);
 #else
 # ifdef PICO
+#ifdef PICOCALC_SHELL
+	// Back to the PicoCalc shell, if UF2 Loader started us from the card;
+	// the reboot doesn't wait for files, so close them first
+	osshut (NULL);
+	picocalc_shell_exit ();
+#endif
 #ifndef PICO_GUI
 	printf ("\033[0m\033[!p");
 	printf ("\nExiting with code %d...rebooting...\n",

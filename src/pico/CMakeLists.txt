@@ -486,6 +486,10 @@ if (TARGET tinyusb_device)
       )
     target_compile_definitions(bbcbasic PRIVATE
       -DPICO_GUI
+      -DPICOCALC_SHELL
+      )
+    target_include_directories(bbcbasic PRIVATE
+      ../../picocalc-shell/include
       )
   else()
     target_sources(bbcbasic PRIVATE
