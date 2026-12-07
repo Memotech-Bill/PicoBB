@@ -3212,6 +3212,11 @@ static void shell_args (void)
 	chdir (args.dir);
 	if (args.argc < 1) return;
 	if (! picocalc_shell_args_path (&args, args.words, prog, sizeof (prog))) return;
+	// @dir$: the program's own directory, as on other platforms
+	strncpy (szLoadDir, prog, 255);
+	szLoadDir[255] = 0;
+	char *slash = strrchr (szLoadDir, '/');
+	if (slash) slash[1] = 0;
 	// @cmd$: the program, then the rest of the words, as on other platforms
 	const char *w = args.words;
 	strncpy (szCmdLine, prog, 255);
