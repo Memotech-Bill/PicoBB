@@ -21,6 +21,7 @@ static bool shell_pending = false;	// LOAD and RUN not yet read
 static bool shell_running = false;	// RUN's program is running
 static void shell_args (void);
 void osshut (void *);
+unsigned char osrdch (void);
 extern unsigned char liston;	// *FLOAT/*HEX/*LOWERCASE/OPT
 register signed char *esi asm ("r10");	// BASIC's program pointer, as in BBC.h
 #ifndef TSTOP
@@ -1362,6 +1363,10 @@ void osline (char *buffer)
 		shell_running = false;
 		if (esi[-1] != TSTOP)	// ended, not stopped
 		    {
+			// a moment to read what it left on the screen; Escape
+			// (an error, so reported) stays in BASIC
+			text ("\r\nAny key for the shell, Esc for BASIC");
+			osrdch ();
 			osshut (NULL);
 			picocalc_shell_exit ();
 		    }
