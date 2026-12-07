@@ -491,6 +491,7 @@ if (TARGET tinyusb_device)
     target_include_directories(bbcbasic PRIVATE
       ../../picocalc-shell/include
       )
+    target_link_libraries(bbcbasic hardware_powman) # the shell's clock
   else()
     target_sources(bbcbasic PRIVATE
       ../../src/pico/zmodem.c

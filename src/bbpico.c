@@ -21,6 +21,7 @@ static bool shell_pending = false;	// LOAD and RUN not yet read
 static bool shell_running = false;	// RUN's program is running
 static void shell_args (void);
 void osshut (void *);
+extern unsigned char liston;	// *FLOAT/*HEX/*LOWERCASE/OPT
 register signed char *esi asm ("r10");	// BASIC's program pointer, as in BBC.h
 #ifndef TSTOP
 #define TSTOP	-6		// BASIC's STOP token, as in BBC.h
@@ -1341,6 +1342,12 @@ void osline (char *buffer)
 	static void *prompt_site;
 	static int typed;
 	void *site = __builtin_return_address (0);
+	static bool started;
+	if (! started)
+	    {
+		started = true;
+		liston |= 0x08;	// *LOWERCASE ON: keywords may be typed in lower case
+	    }
 	if (shell_pending)
 	    {
 		prompt_site = site;
