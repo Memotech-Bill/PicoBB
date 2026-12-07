@@ -3082,10 +3082,6 @@ void *main_init (int argc, char *argv[])
 		*szAutoRun = '\0';
 	    }
 
-#ifdef PICOCALC_SHELL
-	if (immediate == (void *) 1) shell_args ();
-#endif
-
 #ifdef PICO
 	strcpy(szTempDir, "/tmp");
 	strcpy(szUserDir, "/user");
@@ -3133,6 +3129,9 @@ void *main_init (int argc, char *argv[])
 		*szCmdLine = 0;
 	else if (TestFile == NULL)
 		chdir (szLoadDir);
+#ifdef PICOCALC_SHELL
+	if (immediate == (void *) 1) shell_args ();	// after @cmd$ is cleared
+#endif
 
 	// Set console for raw input and ANSI output:
 #ifdef _WIN32
