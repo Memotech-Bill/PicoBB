@@ -1203,7 +1203,7 @@ void disp_glyph (uint8_t *pch)
     {
     int thgt = pmode->thgt << pmode->yshf;
     int yshf = pmode->yshf;
-    if (thgt > 8) ++yshf;
+    if (thgt > 10) ++yshf;      // double height only in the 16-line modes, as in framebuf.c
     int nR1 = pmode->vmgn + scrltop + thgt * ycsr;
     if (nR1 >= nwrap) nR1 -= nrow;
     int nR2 = nR1 + thgt;
@@ -1215,7 +1215,8 @@ void disp_glyph (uint8_t *pch)
     Dsp_DataOutput ();
     for (int iScan = 0; iScan < pmode->thgt; ++iScan)
         {
-        uint8_t pix = pch[iScan >> yshf];
+        int iFRow = iScan >> yshf;
+        uint8_t pix = (iFRow < 8) ? pch[iFRow] : 0;    // 8x8 glyphs: a 10-line cell's last two blank
         for (int j = 0; j < 8; ++j)
             {
             if (pix & 0x80) Dsp_WriteColour (fg, xscl);
