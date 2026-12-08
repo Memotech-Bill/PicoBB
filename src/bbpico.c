@@ -10,6 +10,7 @@
 \******************************************************************/
 
 #ifdef PICOCALC_SHELL
+#include <setjmp.h>
 #include "picocalc_shell.h"
 PICOCALC_SHELL_TAKES_ARGS("bbcbasic");
 
@@ -20,6 +21,24 @@ PICOCALC_SHELL_TAKES_ARGS("bbcbasic");
 static bool shell_pending = false;	// LOAD and RUN not yet read
 static bool shell_running = false;	// RUN's program is running
 static void shell_args (void);
+void __attribute__((weak)) snd_fadeout (void) {}	// sound_sdl.c's, when it's built in
+
+// The caret under an error: where BASIC was reading when the error happened
+// (caught on its way back to the prompt: the link wraps longjmp), shown
+// under the line as LIST would show it
+static signed char *err_esi = NULL;	// BASIC's program pointer at the error
+static int err_code = 0;		// the error it was for
+static char capbuf[300];		// oswrch's output while capturing
+static int ncap = -1;			// characters captured; -1: not capturing
+static int nswallow = 0;		// CR and LF to drop after the caret
+static void show_caret (void);
+extern unsigned char errnum;
+extern char *buff;
+extern unsigned int vpage, curlin, vcount;
+extern unsigned char vwidth;
+extern int tvl, tvr;
+void listline (signed char *p, int *pindent);
+void crlf (void);
 void osshut (void *);
 unsigned char osrdch (void);
 extern unsigned char liston;	// *FLOAT/*HEX/*LOWERCASE/OPT
@@ -1232,6 +1251,22 @@ unsigned char osrdch (void)
 void oswrch (unsigned char vdu)
     {
 	unsigned char *pqueue = vduq;
+#ifdef PICOCALC_SHELL
+	if (ncap >= 0)
+	    {
+		if (ncap < (int) sizeof (capbuf) - 1) capbuf[ncap++] = vdu;
+		return;
+	    }
+	if (nswallow > 0)	// the error report's newline: the caret's line ends there already
+	    {
+		if ((vdu == 0x0D) || (vdu == 0x0A))
+		    {
+			--nswallow;
+			return;
+		    }
+		nswallow = 0;
+	    }
+#endif
 
 	if (((optval & 0x0F) > 0) && ((optval & 0x0F) < 14))
 	    {
@@ -1326,6 +1361,9 @@ void reset (void)
 	keyptr = NULL;	// Cancel *KEY expansion
 	optval = 0;	// Cancel I/O redirection
 	reflag = 0;	// *REFRESH ON
+#ifdef PICOCALC_SHELL
+	show_caret ();
+#endif
     }
 
 // Input and edit a string :
@@ -3233,5 +3271,102 @@ static void shell_args (void)
 	for (p = prog; *p; p++) putkey (*p);
 	for (p = "\"\rRUN\r"; *p; p++) putkey (*p);
 	shell_pending = true;
+    }
+#endif
+
+#ifdef PICOCALC_SHELL
+// Every longjmp passes here (the link has --wrap=longjmp): BASIC's error()
+// leaves by one, and its program pointer (r10) still says where it was
+void __real_longjmp (jmp_buf env, int val);
+void __wrap_longjmp (jmp_buf env, int val)
+    {
+	if ((val > 0) && (val < 256))
+	    {
+		err_esi = esi;
+		err_code = val;
+	    }
+	__real_longjmp (env, val);
+    }
+
+// The line as LIST shows it, into capbuf; its length
+static int capture_line (unsigned short lino, const signed char *body, int len)
+    {
+	signed char line[260];
+	line[0] = lino & 0xFF;
+	line[1] = lino >> 8;
+	memcpy (line + 2, body, len);
+	line[2 + len] = 0x0D;
+	unsigned int count = vcount;
+	unsigned char width = vwidth;
+	int indent = 0;
+	vwidth = 0;
+	ncap = 0;
+	listline (line, &indent);
+	int n = ncap;
+	ncap = -1;
+	vcount = count;
+	vwidth = width;
+	return n;
+    }
+
+// Before an error's message: the line it happened in, with a ^ under where
+// BASIC was reading (Escape and errors outside a line get none)
+static void show_caret (void)
+    {
+	signed char *e = err_esi;
+	err_esi = NULL;
+	if ((e == NULL) || (err_code != errnum) || (errnum == 0) || (errnum == 17)) return;
+	const signed char *body = NULL;
+	unsigned short lino = 0;
+	int len = 0;
+	// in a program line?
+	for (signed char *p = (signed char *)(size_t) vpage; *p; p += *(unsigned char *) p)
+	    {
+		int ll = *(unsigned char *) p;
+		if ((e >= p + 3) && (e < p + ll))
+		    {
+			lino = *(unsigned char *)(p + 1) | (*(unsigned char *)(p + 2) << 8);
+			body = p + 3;
+			len = ll - 4;
+			break;
+		    }
+	    }
+	// or the line typed at the prompt?
+	if (body == NULL)
+	    {
+		signed char *b = (signed char *)(size_t) curlin;
+		signed char *cr = memchr (b, 0x0D, 256);
+		if ((b == NULL) || (cr == NULL) || (e < b) || (e > cr)) return;
+		body = b;
+		len = cr - b;
+	    }
+	int at = e - body;
+	if (at > len) at = len;
+	for (int i = 1; i <= 3 && at - i >= 0; ++i)    // not inside a line number reference
+		if (body[at - i] == (signed char) 0x8D) at -= i;
+	int col = capture_line (lino, body, at);
+	int n = capture_line (lino, body, len);
+	char line[sizeof (capbuf)];
+	memcpy (line, capbuf, n);
+	int skip = 0;
+	if (lino == 0) while ((skip < n) && (skip < 6) && (line[skip] == ' ')) ++skip;    // no number to show
+	col -= skip;
+	n -= skip;
+	int width = tvr - tvl + 1;
+	int from = 0;
+	if (n > width - 1)
+	    {
+		from = col - (width * 3) / 4;
+		if (from < 0) from = 0;
+		if (from > n - (width - 1)) from = n - (width - 1);
+		n = from + width - 1;
+	    }
+	if (vcount) crlf ();
+	for (int i = from; i < n; ++i) oswrch (line[skip + i]);
+	crlf ();
+	for (int i = from; i < col; ++i) oswrch (' ');
+	oswrch ('^');
+	crlf ();
+	nswallow = 2;
     }
 #endif
