@@ -32,6 +32,7 @@ static char capbuf[300];		// oswrch's output while capturing
 static int ncap = -1;			// characters captured; -1: not capturing
 static int nswallow = 0;		// CR and LF to drop after the caret
 static void show_caret (void);
+static void sign_on (int nfree);
 extern unsigned char errnum;
 extern char *buff;
 extern unsigned int vpage, curlin, vcount;
@@ -2454,6 +2455,9 @@ int entry (void *immediate)
 
 	if (immediate)
 	    {
+#ifdef PICOCALC_SHELL
+		if (! shell_pending) sign_on ((char *) userTOP - (char *) progRAM);
+#else
 		text (szVersion);
 		crlf ();
 		text (szNotice);
@@ -2470,6 +2474,7 @@ int entry (void *immediate)
             else text ("failed");
             }
         crlf ();
+#endif
 #endif
 	    }
 
@@ -3368,5 +3373,47 @@ static void show_caret (void)
 	oswrch ('^');
 	crlf ();
 	nswallow = 2;
+    }
+#endif
+
+#ifdef PICOCALC_SHELL
+// A line of the sign-on screen, in a colour, at a row
+static void sign_on_line (int row, int colour, const char *line)
+    {
+	oswrch (31);
+	oswrch (0);
+	oswrch (row);
+	oswrch (17);
+	oswrch (colour);
+	text (line);
+    }
+
+// The sign-on screen, after Diamond's (and WordStar's before it): who and
+// what, in soft greys, for a couple of seconds or until a key (which isn't
+// swallowed), then a clear screen.  Not shown when the shell runs a program.
+static void sign_on (int nfree)
+    {
+	char line[48];
+	const char *built = __DATE__;		// "Dec  8 2026"
+	oswrch (12);
+	// colour 8 is a light grey for the while, as Diamond's text
+	oswrch (19); oswrch (8); oswrch (16); oswrch (192); oswrch (192); oswrch (192);
+	sign_on_line (1, 15, "BBC BASIC for the PicoCalc");
+	snprintf (line, sizeof (line), "%s, built %.6s %s", VERSION, built, built + 7);
+	sign_on_line (2, 8, line);
+	sign_on_line (3, 8, szNotice);
+	sign_on_line (5, 7, "Pico port by Memotech Bill, and");
+	sign_on_line (6, 7, "changed for the PicoCalc shell");
+	snprintf (line, sizeof (line), "%s, %d KB free for programs", PLATFORM, nfree / 1024);
+	sign_on_line (8, 8, line);
+#if HAVE_CYW43
+	sign_on_line (9, 8, (iCyw == 0) ? "Wi-Fi ready" : (iCyw == PICO_ERROR_NO_CYW43) ? "No Wi-Fi" : "Wi-Fi didn't start");
+#endif
+	sign_on_line (11, 7, "*HELP gives the full build details");
+	unsigned int t0 = GetTicks ();
+	while ((GetTicks () - t0 < 2500) && (kbdqr == kbdqw)) sleep_ms (10);
+	oswrch (20);	// the default colours again
+	oswrch (12);
+	oswrch (30);	// and the cursor home, which PicoBB's VDU 12 doesn't do
     }
 #endif
