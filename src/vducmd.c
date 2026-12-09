@@ -2234,7 +2234,7 @@ static void vdu_18 (int code, int data1, int data2)
 // 0x13 - SET CURPAL
 static void vdu_19 (int code, int data1, int data2)
     {
-    int pal = data1 & 0x0F;
+    int pal = data1 & cmsk;     // all the mode's colours (was & 0x0F: none past 15 in the 128-colour modes)
     int phy = ( data1 >> 8 ) & 0xFF;
     int r = ( data1 >> 16 ) & 0xFF;
     int g = ( data1 >> 24 ) & 0xFF;;
