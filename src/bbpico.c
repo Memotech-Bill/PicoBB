@@ -3351,6 +3351,7 @@ static void show_caret (void)
     {
 	signed char *e = err_esi;
 	err_esi = NULL;
+	if ((errnum != 0) && (err_code == errnum)) oswrch (20);	// the standard colours, whatever the program set
 	if ((e == NULL) || (err_code != errnum) || (errnum == 0) || (errnum == 17)) return;
 	const signed char *body = NULL;
 	unsigned short lino = 0;
