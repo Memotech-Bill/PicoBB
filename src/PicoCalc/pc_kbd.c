@@ -140,6 +140,16 @@ static const KEYMAP pc_kmap[] =
     {0x7C, KNO_BSLASH},     // '|'
     {0x7D, KNO_RSQBKT},     // '}'
     {0x7E, KNO_BQUOTE},     // '~'
+    {0x81, KNO_FUNC(0)},    // F1
+    {0x82, KNO_FUNC(1)},    // F2
+    {0x83, KNO_FUNC(2)},    // F3
+    {0x84, KNO_FUNC(3)},    // F4
+    {0x85, KNO_FUNC(4)},    // F5
+    {0x86, KNO_FUNC(0)},    // F6: the keyboard sends it for Shift+F1, and Shift is down
+    {0x87, KNO_FUNC(1)},    // F7
+    {0x88, KNO_FUNC(2)},    // F8
+    {0x89, KNO_FUNC(3)},    // F9
+    {0x90, KNO_FUNC(4)},    // F10 (Shift+F5)
     {0xB1, KNO_ESC},        // Esc
     {0xB4, KNO_LEFT},       // Left
     {0xB5, KNO_UP},         // Up
