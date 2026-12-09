@@ -2368,7 +2368,7 @@ int entry (void *immediate)
         else
             {
             text ("cyw43 initialisation ");
-            if ( iCyw == 0 ) text ("succeded");
+            if ( iCyw == 0 ) text ("succeeded");
             else text ("failed");
             }
         crlf ();

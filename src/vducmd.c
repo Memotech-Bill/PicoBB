@@ -2125,6 +2125,7 @@ static void vdu_11 (int code, int data1, int data2)
 static void vdu_12 (int code, int data1, int data2)
     {
     cls ();
+    home ();    // VDU 12 also moves the text cursor to the top left
 #if VT100_PRT
     if ( bPrint ) printf ("\033[H\033[J");
 #else
