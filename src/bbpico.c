@@ -1407,6 +1407,7 @@ void osline (char *buffer)
 			text ("\r\nAny key for the shell, Esc for BASIC");
 			osrdch ();
 			osshut (NULL);
+			snd_fadeout ();
 			picocalc_shell_exit ();
 		    }
 	    }
@@ -2835,6 +2836,7 @@ void main_term (int exitcode)
 	// Back to the PicoCalc shell, if UF2 Loader started us from the card;
 	// the reboot doesn't wait for files, so close them first
 	osshut (NULL);
+	snd_fadeout ();
 	picocalc_shell_exit ();
 #endif
 #ifndef PICO_GUI
