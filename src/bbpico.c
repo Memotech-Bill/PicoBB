@@ -1704,18 +1704,39 @@ void vldtim (datetime_t *pdt)
     }
 
 #if PICO == 2
-static void rtc_init (void)
+#ifdef PICOCALC_SHELL
+// The shell keeps the time in UTC, with the local offset beside it, and
+// its clock runs on while programs come and go: TIME$ shows local time
+// from it, and setting TIME$ sets the shell's clock
+static int rtc_offset = 0;      // Seconds east of UTC
+#endif
+
+// Returns true if the clock was already set
+static bool rtc_init (void)
     {
+#ifdef PICOCALC_SHELL
+    int64_t utc_ms;
+    int offset_min;
+    if ( picocalc_shell_time (&utc_ms, &offset_min) )
+        {
+        rtc_offset = offset_min * 60;
+        return true;
+        }
+#endif
     struct timespec ts;
     ts.tv_sec = 946684800;
     ts.tv_nsec = 0;
     aon_timer_start (&ts);
+    return false;
     }
 
 static void rtc_get_datetime (datetime_t *dt)
     {
     struct timespec ts;
     aon_timer_get_time (&ts);
+#ifdef PICOCALC_SHELL
+    ts.tv_sec += rtc_offset;
+#endif
     time_to_datetime (ts.tv_sec, dt);
     }
 
@@ -1724,7 +1745,11 @@ static void rtc_set_datetime (datetime_t *dt)
     struct timespec ts;
     datetime_to_time (dt, &ts.tv_sec);
     ts.tv_nsec = 0;
+#ifdef PICOCALC_SHELL
+    picocalc_shell_set_time ((int64_t)(ts.tv_sec - rtc_offset) * 1000);
+#else
     aon_timer_set_time (&ts);
+#endif
     }
 #endif
 
@@ -3217,8 +3242,14 @@ void *main_init (int argc, char *argv[])
 	timerqueue = dispatch_queue_create ("timerQueue", 0);
 #endif
 #ifdef CAN_SET_RTC
+#ifdef PICOCALC_SHELL
+    // Keep the shell's clock if it's set; otherwise rtc_init starts at
+    // 2000 itself (putims2 here would mark the shell's clock as set)
+    rtc_init ();
+#else
     rtc_init ();
     putims2 ("01 Jan 2000,00:00:00", 20);
+#endif
 #endif
 
 	UserTimerID = StartTimer (250);
