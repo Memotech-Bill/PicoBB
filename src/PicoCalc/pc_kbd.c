@@ -442,14 +442,6 @@ static uint8_t asc_key (uint8_t key)
     else if (key < KNO_COUNT)
         {
         // Function keys
-#ifdef PICOCALC_SHELL
-        if ((key == KNO_FUNC (4)) && (key_state[0] & (MOD_SHL | MOD_SHR)))
-            {
-            // Shift+F5: a screenshot, as in the other PicoCalc programs
-            bPrtScrn = true;
-            return 0;
-            }
-#endif
         key += KBB_F1 - KNO_F1;
         if (key_state[0] & MOD_SHL) key += 5;
         if (key_state[0] & MOD_SHR) key += KBB_SHFT_F1 - KBB_F1;
@@ -502,6 +494,14 @@ static void pc_kbd_poll (void)
                     {
                     flags |= ESCFLG;
                     }
+#ifdef PICOCALC_SHELL
+                else if (key == 0x90)
+                    {
+                    // Shift+F5, which the keyboard sends as F10: a screenshot,
+                    // as in the other PicoCalc programs
+                    bPrtScrn = true;
+                    }
+#endif
                 else if ((key >= KEY_ALT) && (key <= KEY_CTRL))
                     {
                     key_state[0] |= 1 << (key - KEY_ALT);
