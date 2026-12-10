@@ -307,14 +307,29 @@ static void rstview (void)
     showcsr ();
     }
 
+static void modeset (const MODE *pnm, int mode);
+
 void modechg (int mode)
     {
 #if DEBUG & 2
     printf ("modechg (%d)\n", mode);
 #endif
     hidecsr ();
-    const MODE *pnm;
-    if ( pnm = setmode (mode) )
+    modeset (setmode (mode), mode);
+    }
+
+#ifdef VDU_USERMODE
+// VDU 23,22: a mode made to the program's own size (see setusermode)
+static void usermode (int width, int height, int charx, int chary, int ncolours)
+    {
+    hidecsr ();
+    modeset (setusermode (width, height, charx, chary, ncolours), 255);
+    }
+#endif
+
+static void modeset (const MODE *pnm, int mode)
+    {
+    if ( pnm )
         {
         pmode = pnm;
         uint32_t gwth;
@@ -2301,6 +2316,13 @@ static void vdu_23 (int code, int data1, int data2)
         {
         csrdef (data2);
         }
+#ifdef VDU_USERMODE
+    else if ( vdu == 22 )
+        {
+        usermode (((data2 >> 8) & 0xFFFF), ((data2 >> 24) & 0xFF) | ((data1 & 0xFF) << 8),
+            (data1 >> 8) & 0xFF, (data1 >> 16) & 0xFF, (data1 >> 24) & 0xFF);
+        }
+#endif
     else if ( vdu == 16 )
         {
         uint8_t a = (data2 >> 8) & 0xFF;

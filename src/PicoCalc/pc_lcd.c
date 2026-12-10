@@ -139,6 +139,11 @@ static const MODE *pmode;
 static int xscl = 1;                    // Horizontal pixel size
 static int xdsh = 0;                    // Shift right after scaling: MODEs 0 and 3 are 640 pixels wide, as on a BBC Micro
 static int yscl = 1;                    // Vertical pixel size
+static uint32_t gwunits = 2 * SWIDTH;   // For gsize: sets the graphics units per pixel
+static uint32_t ghunits = 2 * SHEIGHT;
+#ifdef VDU_USERMODE
+static MODE umode;                      // A mode made by VDU 23,22
+#endif
 static int scrltop = 0;                 // Top of scrolling region
 static int nrow;                        // Size of scrolling region
 static int nwrap;                       // Bottom of scrolling region
@@ -786,6 +791,8 @@ void clrset (int pal, int phy, int r, int g, int b)
     idxclr ();
     }
 
+static void scrollarea (void);
+
 const MODE *setmode (int mode)
     {
     if (( mode >= 0 ) && ( mode < sizeof (modes) / sizeof (modes[0]) ))
@@ -795,26 +802,76 @@ const MODE *setmode (int mode)
         while ((pmode->gcol >> xdsh) > SWIDTH) ++xdsh;
         xscl = SWIDTH / (pmode->gcol >> xdsh);
         yscl = 1 << pmode->yshf;
-        // ILI9488 has 480 rows of graphics memory
-        scrltop = 0;
-        if (pmode->vmgn == 0)
-            {
-            nrow = SDEPTH;
-            nwrap = nrow;
-            LCD_ScrollArea (0, nrow, 0);
-            }
-        else
-            {
-            nrow = pmode->grow;
-            nwrap = nrow + pmode->vmgn;
-            LCD_ScrollArea (pmode->vmgn, nrow, SDEPTH - nrow - pmode->vmgn);
-            Dsp_SetAreaColour (0, 0, SWIDTH, pmode->vmgn, curpal[txtbak]);
-            Dsp_SetAreaColour (0, nwrap, SWIDTH, SHEIGHT, curpal[txtbak]);
-            }
-        LCD_Scroll (pmode->vmgn + scrltop);
+        // MODE 15 is 1280x1024 graphics units (four to a pixel), so the programs
+        // written for PicoBB's other displays (1280x960) fit; the rest are two
+        int k = (mode == 15) ? 2 : 1;
+        gwunits = k * SWIDTH;
+        ghunits = k * SHEIGHT;
+        scrollarea ();
         return pmode;
         }
     return NULL;
+    }
+
+#ifdef VDU_USERMODE
+// VDU 23,22,width;height;charx,chary,ncolours,flags: a window of its own size,
+// as BBC BASIC for SDL makes one. Width x height pixels is 2*width x 2*height
+// graphics units; a window bigger than the screen is halved, and halved again,
+// until it fits, keeping its shape, so a program drawn for a desktop window
+// shows whole. Text cells are 8 wide (4 on the screen once halved), and as
+// high as chary allows from the heights there are fonts for.
+const MODE *setusermode (int width, int height, int charx, int chary, int ncolours)
+    {
+    if (( width < 8 ) || ( height < 8 ) || ( width > 4 * SWIDTH ) || ( height > 4 * SHEIGHT )) return NULL;
+    int n = 0;                              // Times halved
+    while (( (width >> n) > SWIDTH ) || ( (height >> n) > SHEIGHT )) ++n;
+    umode.ncbt = ( ncolours <= 2 ) ? 1 : ( ncolours <= 4 ) ? 2 : ( ncolours <= 16 ) ? 4 : 7;
+    xdsh = ( n > 0 ) ? 1 : 0;               // The mode's pixels are halved onto the screen's
+    xscl = 1;
+    yscl = 1;
+    umode.gcol = ( n > 0 ) ? ( width >> (n - 1) ) : width;
+    umode.grow = height >> n;
+    int th = chary >> n;
+    th = ( th >= 16 ) ? 16 : ( th >= 10 ) ? 10 : 8;
+    umode.thgt = th;
+    umode.tcol = umode.gcol / 8;
+    umode.trow = umode.grow / th;
+    umode.vmgn = (SHEIGHT - umode.grow) / 2;
+    umode.hmgn = 0;
+    umode.nppb = 0;
+    umode.nbpl = 0;
+    umode.yshf = 0;
+    // Graphics units: 2 * width across, 2 * height down
+    int xs = ( n > 0 ) ? n : 1;             // Units per mode pixel = 2^xs
+    int ys = n + 1;                         // Units per screen row = 2^ys
+    gwunits = umode.gcol << (xs - 1);
+    ghunits = umode.grow << (ys - 1);
+    pmode = &umode;
+    Dsp_SetAreaColour (0, 0, SWIDTH, SDEPTH, 0);    // The window may not fill the screen
+    scrollarea ();
+    return pmode;
+    }
+#endif
+
+static void scrollarea (void)
+    {
+    // ILI9488 has 480 rows of graphics memory
+    scrltop = 0;
+    if (pmode->vmgn == 0)
+        {
+        nrow = SDEPTH;
+        nwrap = nrow;
+        LCD_ScrollArea (0, nrow, 0);
+        }
+    else
+        {
+        nrow = pmode->grow;
+        nwrap = nrow + pmode->vmgn;
+        LCD_ScrollArea (pmode->vmgn, nrow, SDEPTH - nrow - pmode->vmgn);
+        Dsp_SetAreaColour (0, 0, SWIDTH, pmode->vmgn, curpal[txtbak]);
+        Dsp_SetAreaColour (0, nwrap, SWIDTH, SHEIGHT, curpal[txtbak]);
+        }
+    LCD_Scroll (pmode->vmgn + scrltop);
     }
 
 void dispenable (void)
@@ -1613,11 +1670,8 @@ static void video_periodic (void)
 
 void gsize (uint32_t *pwth, uint32_t *phgt)
     {
-    // MODE 15 is 1280x1024 graphics units (four to a pixel), so the programs
-    // written for PicoBB's other displays (1280x960) fit; the rest are two
-    int k = (pmode == &modes[15]) ? 2 : 1;
-    *pwth = k * SWIDTH;
-    *phgt = k * SHEIGHT;
+    *pwth = gwunits;
+    *phgt = ghunits;
     }
 
 int sdump (FILE *fBmp)

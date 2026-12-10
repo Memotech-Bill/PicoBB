@@ -138,6 +138,9 @@ int copyread (void);
 // Routines that have to be provided by hardware specific drivers
 
 const MODE *setmode (int mode);
+#ifdef VDU_USERMODE
+const MODE *setusermode (int width, int height, int charx, int chary, int ncolours);  // VDU 23,22
+#endif
 void dispenable (void);
 void hidecsr (void);
 void showcsr (void);

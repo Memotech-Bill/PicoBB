@@ -428,6 +428,7 @@ if (TARGET tinyusb_device)
       )
     target_compile_definitions(bbcbasic PUBLIC
       -DDISP_GLYPH_CHR
+      -DVDU_USERMODE
       -DVDU_OUT=pclcd_out
       -DVDU_OUT_INT=pclcd_out
       -DVDU_SCROLL=pclcd_scroll
