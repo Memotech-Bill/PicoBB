@@ -1674,7 +1674,19 @@ void gsize (uint32_t *pwth, uint32_t *phgt)
     *phgt = ghunits;
     }
 
+static int sdump_rows (FILE *fBmp);
+
+// The cursor is taken off the screen while it is read: the cursor's flash
+// would otherwise draw on the display in the middle of the reading
 int sdump (FILE *fBmp)
+    {
+    hidecsr ();
+    int iErr = sdump_rows (fBmp);
+    showcsr ();
+    return iErr;
+    }
+
+static int sdump_rows (FILE *fBmp)
     {
     int nWrite = fwrite ("BM", 1, 2, fBmp);
     if ( nWrite != 2 ) return 198;
@@ -1705,7 +1717,9 @@ int sdump (FILE *fBmp)
     if ( nWrite != nClr ) return 198;
     for (int iRow = pmode->grow - 1; iRow >= 0 ; --iRow)
         {
-        Dsp_SetWindow (0, iRow, sw, iRow + 1);
+        int yp = pmode->vmgn + scrltop + iRow;      // Where the row is in the display's memory,
+        if (yp >= nwrap) yp -= nrow;                // after scrolling
+        Dsp_SetWindow (0, yp, sw, yp + 1);
         Dsp_DataInput ();
         for (int iCol = 0; iCol < sw; ++iCol)
             {
