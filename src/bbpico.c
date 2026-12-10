@@ -9,6 +9,46 @@
 *       Version 0.45a, 03-Sep-2023                                 *
 \******************************************************************/
 
+#ifdef PICOCALC_SHELL
+#include <setjmp.h>
+#include "picocalc_shell.h"
+PICOCALC_SHELL_TAKES_ARGS("bbcbasic");
+
+// Started from the shell as "bbcbasic name": the program is run at once
+// (LOAD and RUN, typed for you), and when it ends without an error,
+// BASIC goes back to the shell (see osline).  An error, Escape or STOP
+// leaves you at the prompt.
+static bool shell_pending = false;	// LOAD and RUN not yet read
+static bool shell_running = false;	// RUN's program is running
+static void shell_args (void);
+void __attribute__((weak)) snd_fadeout (void) {}	// sound_sdl.c's, when it's built in
+
+// The caret under an error: where BASIC was reading when the error happened
+// (caught on its way back to the prompt: the link wraps longjmp), shown
+// under the line as LIST would show it
+static signed char *err_esi = NULL;	// BASIC's program pointer at the error
+static int err_code = 0;		// the error it was for
+static char capbuf[300];		// oswrch's output while capturing
+static int ncap = -1;			// characters captured; -1: not capturing
+static int nswallow = 0;		// CR and LF to drop after the caret
+static void show_caret (void);
+static void sign_on (int nfree);
+extern unsigned char errnum;
+extern char *buff;
+extern unsigned int vpage, curlin, vcount;
+extern unsigned char vwidth;
+extern int tvl, tvr;
+void listline (signed char *p, int *pindent);
+void crlf (void);
+void osshut (void *);
+unsigned char osrdch (void);
+extern unsigned char liston;	// *FLOAT/*HEX/*LOWERCASE/OPT
+register signed char *esi asm ("r10");	// BASIC's program pointer, as in BBC.h
+#ifndef TSTOP
+#define TSTOP	-6		// BASIC's STOP token, as in BBC.h
+#endif
+#endif
+
 #ifndef KBD_STDIN
 #ifdef PICO_GUI
 #define KBD_STDIN   0
@@ -1212,6 +1252,22 @@ unsigned char osrdch (void)
 void oswrch (unsigned char vdu)
     {
 	unsigned char *pqueue = vduq;
+#ifdef PICOCALC_SHELL
+	if (ncap >= 0)
+	    {
+		if (ncap < (int) sizeof (capbuf) - 1) capbuf[ncap++] = vdu;
+		return;
+	    }
+	if (nswallow > 0)	// the error report's newline: the caret's line ends there already
+	    {
+		if ((vdu == 0x0D) || (vdu == 0x0A))
+		    {
+			--nswallow;
+			return;
+		    }
+		nswallow = 0;
+	    }
+#endif
 
 	if (((optval & 0x0F) > 0) && ((optval & 0x0F) < 14))
 	    {
@@ -1299,10 +1355,16 @@ void oswrch (unsigned char vdu)
 // Prepare for outputting an error message:
 void reset (void)
     {
+#ifdef PICOCALC_SHELL
+	shell_pending = shell_running = false;	// an error: stay in BASIC
+#endif
 	vduq[10] = 0;	// Flush VDU queue
 	keyptr = NULL;	// Cancel *KEY expansion
 	optval = 0;	// Cancel I/O redirection
 	reflag = 0;	// *REFRESH ON
+#ifdef PICOCALC_SHELL
+	show_caret ();
+#endif
     }
 
 // Input and edit a string :
@@ -1312,6 +1374,44 @@ void osline (char *buffer)
 	static int empty = 0;
 	int current = empty;
 	char *eol = buffer;
+#ifdef PICOCALC_SHELL
+	// The prompt reads its lines from one place in BASIC, a program's
+	// INPUT from others.  The first line typed for the shell (LOAD) shows
+	// where the prompt is; once RUN has started the program, the prompt
+	// asking again with no error since means the program ended
+	static void *prompt_site;
+	static int typed;
+	void *site = __builtin_return_address (0);
+	static bool started;
+	if (! started)
+	    {
+		started = true;
+		liston |= 0x08;	// *LOWERCASE ON: keywords may be typed in lower case
+	    }
+	if (shell_pending)
+	    {
+		prompt_site = site;
+		if (++typed == 2)	// the RUN
+		    {
+			shell_pending = false;
+			shell_running = true;
+		    }
+	    }
+	else if (shell_running && site == prompt_site)
+	    {
+		shell_running = false;
+		if (esi[-1] != TSTOP)	// ended, not stopped
+		    {
+			// a moment to read what it left on the screen; Escape
+			// (an error, so reported) stays in BASIC
+			text ("\r\nAny key for the shell, Esc for BASIC");
+			osrdch ();
+			osshut (NULL);
+			snd_fadeout ();
+			picocalc_shell_exit ();
+		    }
+	    }
+#endif
 	char *p = buffer;
 	*buffer = 0x0D;
 #if HAVE_MODEM
@@ -1605,18 +1705,39 @@ void vldtim (datetime_t *pdt)
     }
 
 #if PICO == 2
-static void rtc_init (void)
+#ifdef PICOCALC_SHELL
+// The shell keeps the time in UTC, with the local offset beside it, and
+// its clock runs on while programs come and go: TIME$ shows local time
+// from it, and setting TIME$ sets the shell's clock
+static int rtc_offset = 0;      // Seconds east of UTC
+#endif
+
+// Returns true if the clock was already set
+static bool rtc_init (void)
     {
+#ifdef PICOCALC_SHELL
+    int64_t utc_ms;
+    int offset_min;
+    if ( picocalc_shell_time (&utc_ms, &offset_min) )
+        {
+        rtc_offset = offset_min * 60;
+        return true;
+        }
+#endif
     struct timespec ts;
     ts.tv_sec = 946684800;
     ts.tv_nsec = 0;
     aon_timer_start (&ts);
+    return false;
     }
 
 static void rtc_get_datetime (datetime_t *dt)
     {
     struct timespec ts;
     aon_timer_get_time (&ts);
+#ifdef PICOCALC_SHELL
+    ts.tv_sec += rtc_offset;
+#endif
     time_to_datetime (ts.tv_sec, dt);
     }
 
@@ -1625,7 +1746,26 @@ static void rtc_set_datetime (datetime_t *dt)
     struct timespec ts;
     datetime_to_time (dt, &ts.tv_sec);
     ts.tv_nsec = 0;
+#ifdef PICOCALC_SHELL
+    picocalc_shell_set_time ((int64_t)(ts.tv_sec - rtc_offset) * 1000);
+#else
     aon_timer_set_time (&ts);
+#endif
+    }
+#endif
+
+#ifdef CAN_SET_RTC
+// FatFs dates the files it writes with this: local time, as TIME$ shows it,
+// packed as FAT wants it (1980 to 2107, seconds in twos)
+uint32_t get_fattime (void)
+    {
+    datetime_t  dt;
+    rtc_get_datetime (&dt);
+    vldtim (&dt);
+    if (( dt.year < 1980 ) || ( dt.year > 2107 ) || ( dt.month == 0 ) || ( dt.day == 0 ))
+        return (( 2020 - 1980 ) << 25 ) | ( 1 << 21 ) | ( 1 << 16 );
+    return (( dt.year - 1980 ) << 25 ) | ( dt.month << 21 ) | ( dt.day << 16 )
+        | ( dt.hour << 11 ) | ( dt.min << 5 ) | ( dt.sec >> 1 );
     }
 #endif
 
@@ -2356,6 +2496,9 @@ int entry (void *immediate)
 
 	if (immediate)
 	    {
+#ifdef PICOCALC_SHELL
+		if (! shell_pending) sign_on ((char *) userTOP - (char *) progRAM);
+#else
 		text (szVersion);
 		crlf ();
 		text (szNotice);
@@ -2368,10 +2511,11 @@ int entry (void *immediate)
         else
             {
             text ("cyw43 initialisation ");
-            if ( iCyw == 0 ) text ("succeded");
+            if ( iCyw == 0 ) text ("succeeded");
             else text ("failed");
             }
         crlf ();
+#endif
 #endif
 	    }
 
@@ -2703,6 +2847,13 @@ void main_term (int exitcode)
 		SetConsoleMode (GetStdHandle(STD_INPUT_HANDLE), orig_stdin);
 #else
 # ifdef PICO
+#ifdef PICOCALC_SHELL
+	// Back to the PicoCalc shell, if UF2 Loader started us from the card;
+	// the reboot doesn't wait for files, so close them first
+	osshut (NULL);
+	snd_fadeout ();
+	picocalc_shell_exit ();
+#endif
 #ifndef PICO_GUI
 	printf ("\033[0m\033[!p");
 	printf ("\nExiting with code %d...rebooting...\n",
@@ -3075,6 +3226,9 @@ void *main_init (int argc, char *argv[])
 		*szCmdLine = 0;
 	else if (TestFile == NULL)
 		chdir (szLoadDir);
+#ifdef PICOCALC_SHELL
+	if (immediate == (void *) 1) shell_args ();	// after @cmd$ is cleared
+#endif
 
 	// Set console for raw input and ANSI output:
 #ifdef _WIN32
@@ -3105,8 +3259,14 @@ void *main_init (int argc, char *argv[])
 	timerqueue = dispatch_queue_create ("timerQueue", 0);
 #endif
 #ifdef CAN_SET_RTC
+#ifdef PICOCALC_SHELL
+    // Keep the shell's clock if it's set; otherwise rtc_init starts at
+    // 2000 itself (putims2 here would mark the shell's clock as set)
+    rtc_init ();
+#else
     rtc_init ();
     putims2 ("01 Jan 2000,00:00:00", 20);
+#endif
 #endif
 
 	UserTimerID = StartTimer (250);
@@ -3125,3 +3285,184 @@ int main (int argc, char* argv[])
 	int exitcode = entry (immediate);
     main_term (exitcode);
     }
+
+#ifdef PICOCALC_SHELL
+// What the shell gave: start in the user's directory, put the words in
+// @cmd$, and LOAD and RUN the first, if any
+static void shell_args (void)
+    {
+	static char text[PICOCALC_SHELL_ARGS_SIZE];
+	char prog[256];
+	picocalc_shell_args_t args;
+	FILE *file = fopen (PICOCALC_SHELL_ARGS_FILE, "rb");
+	if (file == NULL) return;
+	size_t n = fread (text, 1, sizeof (text), file);
+	fclose (file);
+	remove (PICOCALC_SHELL_ARGS_FILE);
+	if (! picocalc_shell_args_parse (text, n, "bbcbasic", &args)) return;
+	chdir (args.dir);
+	if (args.argc < 1) return;
+	if (! picocalc_shell_args_path (&args, args.words, prog, sizeof (prog))) return;
+	// @dir$: the program's own directory, as on other platforms
+	strncpy (szLoadDir, prog, 255);
+	szLoadDir[255] = 0;
+	char *slash = strrchr (szLoadDir, '/');
+	if (slash) slash[1] = 0;
+	// @cmd$: the program, then the rest of the words, as on other platforms
+	const char *w = args.words;
+	strncpy (szCmdLine, prog, 255);
+	szCmdLine[255] = 0;
+	for (int i = 1; i < args.argc; i++)
+	    {
+		w += strlen (w) + 1;
+		if (strlen (szCmdLine) + 1 + strlen (w) > 255) break;
+		strcat (szCmdLine, " ");
+		strcat (szCmdLine, w);
+	    }
+	const char *p;
+	for (p = "LOAD \""; *p; p++) putkey (*p);
+	for (p = prog; *p; p++) putkey (*p);
+	for (p = "\"\rRUN\r"; *p; p++) putkey (*p);
+	shell_pending = true;
+    }
+#endif
+
+#ifdef PICOCALC_SHELL
+// Every longjmp passes here (the link has --wrap=longjmp): BASIC's error()
+// leaves by one, and its program pointer (r10) still says where it was
+void __real_longjmp (jmp_buf env, int val);
+void __wrap_longjmp (jmp_buf env, int val)
+    {
+	if ((val > 0) && (val < 256))
+	    {
+		err_esi = esi;
+		err_code = val;
+	    }
+	__real_longjmp (env, val);
+    }
+
+// The line as LIST shows it, into capbuf; its length
+static int capture_line (unsigned short lino, const signed char *body, int len)
+    {
+	signed char line[260];
+	line[0] = lino & 0xFF;
+	line[1] = lino >> 8;
+	memcpy (line + 2, body, len);
+	line[2 + len] = 0x0D;
+	unsigned int count = vcount;
+	unsigned char width = vwidth;
+	int indent = 0;
+	vwidth = 0;
+	ncap = 0;
+	listline (line, &indent);
+	int n = ncap;
+	ncap = -1;
+	vcount = count;
+	vwidth = width;
+	return n;
+    }
+
+// Before an error's message: the line it happened in, with a ^ under where
+// BASIC was reading (Escape and errors outside a line get none)
+static void show_caret (void)
+    {
+	signed char *e = err_esi;
+	err_esi = NULL;
+	if ((errnum != 0) && (err_code == errnum)) oswrch (20);	// the standard colours, whatever the program set
+	if ((e == NULL) || (err_code != errnum) || (errnum == 0) || (errnum == 17)) return;
+	const signed char *body = NULL;
+	unsigned short lino = 0;
+	int len = 0;
+	// in a program line?
+	for (signed char *p = (signed char *)(size_t) vpage; *p; p += *(unsigned char *) p)
+	    {
+		int ll = *(unsigned char *) p;
+		if ((e >= p + 3) && (e < p + ll))
+		    {
+			lino = *(unsigned char *)(p + 1) | (*(unsigned char *)(p + 2) << 8);
+			body = p + 3;
+			len = ll - 4;
+			break;
+		    }
+	    }
+	// or the line typed at the prompt?
+	if (body == NULL)
+	    {
+		signed char *b = (signed char *)(size_t) curlin;
+		signed char *cr = memchr (b, 0x0D, 256);
+		if ((b == NULL) || (cr == NULL) || (e < b) || (e > cr)) return;
+		body = b;
+		len = cr - b;
+	    }
+	int at = e - body;
+	if (at > len) at = len;
+	for (int i = 1; i <= 3 && at - i >= 0; ++i)    // not inside a line number reference
+		if (body[at - i] == (signed char) 0x8D) at -= i;
+	int col = capture_line (lino, body, at);
+	int n = capture_line (lino, body, len);
+	char line[sizeof (capbuf)];
+	memcpy (line, capbuf, n);
+	int skip = 0;
+	if (lino == 0) while ((skip < n) && (skip < 6) && (line[skip] == ' ')) ++skip;    // no number to show
+	col -= skip;
+	n -= skip;
+	int width = tvr - tvl + 1;
+	int from = 0;
+	if (n > width - 1)
+	    {
+		from = col - (width * 3) / 4;
+		if (from < 0) from = 0;
+		if (from > n - (width - 1)) from = n - (width - 1);
+		n = from + width - 1;
+	    }
+	if (vcount) crlf ();
+	for (int i = from; i < n; ++i) oswrch (line[skip + i]);
+	crlf ();
+	for (int i = from; i < col; ++i) oswrch (' ');
+	oswrch ('^');
+	crlf ();
+	nswallow = 2;
+    }
+#endif
+
+#ifdef PICOCALC_SHELL
+// A line of the sign-on screen, in a colour, at a row
+static void sign_on_line (int row, int colour, const char *line)
+    {
+	oswrch (31);
+	oswrch (0);
+	oswrch (row);
+	oswrch (17);
+	oswrch (colour);
+	text (line);
+    }
+
+// The sign-on screen, after Diamond's (and WordStar's before it): who and
+// what, in soft greys, for a couple of seconds or until a key (which isn't
+// swallowed), then a clear screen.  Not shown when the shell runs a program.
+static void sign_on (int nfree)
+    {
+	char line[48];
+	const char *built = __DATE__;		// "Dec  8 2026"
+	oswrch (12);
+	// colour 8 is a light grey for the while, as Diamond's text
+	oswrch (19); oswrch (8); oswrch (16); oswrch (192); oswrch (192); oswrch (192);
+	sign_on_line (1, 15, "BBC BASIC for the PicoCalc");
+	snprintf (line, sizeof (line), "%s, built %.6s %s", VERSION, built, built + 7);
+	sign_on_line (2, 8, line);
+	sign_on_line (3, 8, szNotice);
+	sign_on_line (5, 7, "Pico port by Memotech Bill, and");
+	sign_on_line (6, 7, "changed for the PicoCalc shell");
+	snprintf (line, sizeof (line), "%s, %d KB free for programs", PLATFORM, nfree / 1024);
+	sign_on_line (8, 8, line);
+#if HAVE_CYW43
+	sign_on_line (9, 8, (iCyw == 0) ? "Wi-Fi ready" : (iCyw == PICO_ERROR_NO_CYW43) ? "No Wi-Fi" : "Wi-Fi didn't start");
+#endif
+	sign_on_line (11, 7, "*HELP gives the full build details");
+	unsigned int t0 = GetTicks ();
+	while ((GetTicks () - t0 < 2500) && (kbdqr == kbdqw)) sleep_ms (10);
+	oswrch (20);	// the default colours again
+	oswrch (12);
+	oswrch (30);	// and the cursor home, which PicoBB's VDU 12 doesn't do
+    }
+#endif

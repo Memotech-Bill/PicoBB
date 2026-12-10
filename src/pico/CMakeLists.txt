@@ -423,9 +423,12 @@ if (TARGET tinyusb_device)
       ../../src/vducmd.c
       ../../src/pico/periodic.c
       ../../src/PicoCalc/pc_lcd.c
+      ../../src/PicoCalc/pc_fonts.c
       ../../src/PicoCalc/qspi.c
       )
     target_compile_definitions(bbcbasic PUBLIC
+      -DDISP_GLYPH_CHR
+      -DVDU_USERMODE
       -DVDU_OUT=pclcd_out
       -DVDU_OUT_INT=pclcd_out
       -DVDU_SCROLL=pclcd_scroll
@@ -486,7 +489,13 @@ if (TARGET tinyusb_device)
       )
     target_compile_definitions(bbcbasic PRIVATE
       -DPICO_GUI
+      -DPICOCALC_SHELL
       )
+    target_include_directories(bbcbasic PRIVATE
+      ../../picocalc-shell/include
+      )
+    target_link_libraries(bbcbasic hardware_powman) # the shell's clock
+    target_link_options(bbcbasic PRIVATE -Wl,--wrap=longjmp) # the caret under errors
   else()
     target_sources(bbcbasic PRIVATE
       ../../src/pico/zmodem.c

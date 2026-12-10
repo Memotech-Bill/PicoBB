@@ -212,7 +212,11 @@ static void dispchr (int chr)
     else
         {
         hidecsr ();
+#ifdef DISP_GLYPH_CHR
+        disp_glyph_chr (chr, &fontmap[chr >> 5][8 * (chr & 0x1F)]);
+#else
         disp_glyph (&fontmap[chr >> 5][8 * (chr & 0x1F)]);
+#endif
         showcsr ();
         }
     }
@@ -303,14 +307,29 @@ static void rstview (void)
     showcsr ();
     }
 
+static void modeset (const MODE *pnm, int mode);
+
 void modechg (int mode)
     {
 #if DEBUG & 2
     printf ("modechg (%d)\n", mode);
 #endif
     hidecsr ();
-    const MODE *pnm;
-    if ( pnm = setmode (mode) )
+    modeset (setmode (mode), mode);
+    }
+
+#ifdef VDU_USERMODE
+// VDU 23,22: a mode made to the program's own size (see setusermode)
+static void usermode (int width, int height, int charx, int chary, int ncolours)
+    {
+    hidecsr ();
+    modeset (setusermode (width, height, charx, chary, ncolours), 255);
+    }
+#endif
+
+static void modeset (const MODE *pnm, int mode)
+    {
+    if ( pnm )
         {
         pmode = pnm;
         uint32_t gwth;
@@ -1135,6 +1154,7 @@ static bool LeftCycle (FILLINFO *pfi, int iXC, int iYC, int iDC, int iW)
     FCurMove (pfi, iDir, &iX, &iY, &iW);
     while (( iX != iXC ) || ( iY != iYC ))
         {
+        if ( flags & ESCFLG ) return false;     // Escape is raised by the caller
         if ( ! FCurCrit (iW) ) iW = FCurSet (pfi, iX, iY, iW);
         iDir = FCurLeft (iDir, iW);
         FCurMove (pfi, iDir, &iX, &iY, &iW);
@@ -1236,6 +1256,9 @@ static void flood (bool bEq, uint8_t tclr, int clrop, int iX, int iY)
     FillInit (&fi, &iX, &iY, &iW);
     while (true)
         {
+        // A big fill can take most of a minute on a slow screen: let Escape
+        // stop it (the error is raised when BASIC next checks for Escape)
+        if ( flags & ESCFLG ) return;
         if ( ( iW & 0x1EF ) == 0x1EF )
             {
             iW = FCurSet (&fi, iX, iY, iW);
@@ -2125,6 +2148,7 @@ static void vdu_11 (int code, int data1, int data2)
 static void vdu_12 (int code, int data1, int data2)
     {
     cls ();
+    home ();    // VDU 12 also moves the text cursor to the top left
 #if VT100_PRT
     if ( bPrint ) printf ("\033[H\033[J");
 #else
@@ -2233,7 +2257,7 @@ static void vdu_18 (int code, int data1, int data2)
 // 0x13 - SET CURPAL
 static void vdu_19 (int code, int data1, int data2)
     {
-    int pal = data1 & 0x0F;
+    int pal = data1 & cmsk;     // all the mode's colours (was & 0x0F: none past 15 in the 128-colour modes)
     int phy = ( data1 >> 8 ) & 0xFF;
     int r = ( data1 >> 16 ) & 0xFF;
     int g = ( data1 >> 24 ) & 0xFF;;
@@ -2292,6 +2316,13 @@ static void vdu_23 (int code, int data1, int data2)
         {
         csrdef (data2);
         }
+#ifdef VDU_USERMODE
+    else if ( vdu == 22 )
+        {
+        usermode (((data2 >> 8) & 0xFFFF), ((data2 >> 24) & 0xFF) | ((data1 & 0xFF) << 8),
+            (data1 >> 8) & 0xFF, (data1 >> 16) & 0xFF, (data1 >> 24) & 0xFF);
+        }
+#endif
     else if ( vdu == 16 )
         {
         uint8_t a = (data2 >> 8) & 0xFF;
@@ -2745,7 +2776,11 @@ void copymove (int key)
 
 int copyread (void)
     {
+    // Take the cursors off the screen first, or the copy cursor's underline
+    // is read as part of the character
+    hidecsr ();
     int key = vgetc (0x81000000 + xccsr, 0x81000000 + yccsr);
+    showcsr ();
     copymove (137);
     return key;
     }
