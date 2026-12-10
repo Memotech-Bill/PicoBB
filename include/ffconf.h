@@ -242,7 +242,11 @@
 /  Note that enabling exFAT discards ANSI C (C89) compatibility. */
 
 
+#ifdef CAN_SET_RTC
+#define FF_FS_NORTC		0	// get_fattime (bbpico.c) dates files by the clock TIME$ reads
+#else
 #define FF_FS_NORTC		1
+#endif
 #define FF_NORTC_MON	1
 #define FF_NORTC_MDAY	1
 #define FF_NORTC_YEAR	2020

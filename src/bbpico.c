@@ -1754,6 +1754,21 @@ static void rtc_set_datetime (datetime_t *dt)
     }
 #endif
 
+#ifdef CAN_SET_RTC
+// FatFs dates the files it writes with this: local time, as TIME$ shows it,
+// packed as FAT wants it (1980 to 2107, seconds in twos)
+uint32_t get_fattime (void)
+    {
+    datetime_t  dt;
+    rtc_get_datetime (&dt);
+    vldtim (&dt);
+    if (( dt.year < 1980 ) || ( dt.year > 2107 ) || ( dt.month == 0 ) || ( dt.day == 0 ))
+        return (( 2020 - 1980 ) << 25 ) | ( 1 << 21 ) | ( 1 << 16 );
+    return (( dt.year - 1980 ) << 25 ) | ( dt.month << 21 ) | ( dt.day << 16 )
+        | ( dt.hour << 11 ) | ( dt.min << 5 ) | ( dt.sec >> 1 );
+    }
+#endif
+
 int getims (void)
     {
 #ifdef CAN_SET_RTC
