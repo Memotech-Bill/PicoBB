@@ -1709,11 +1709,12 @@ static int sdump_rows (FILE *fBmp)
     iBuff[12] = 0;                                          // All colours important
     nWrite = fwrite (iBuff, sizeof (int), 13, fBmp);
     if ( nWrite != 13 ) return 198;
+    int iPal[128];                                          // 128 colours don't fit in pBuff
     for (int iClr = 0; iClr < nClr; ++iClr)
         {
-        iBuff[iClr] = clrrgb (iClr);
+        iPal[iClr] = clrrgb (iClr);
         }
-    nWrite = fwrite (iBuff, sizeof (int), nClr, fBmp);
+    nWrite = fwrite (iPal, sizeof (int), nClr, fBmp);
     if ( nWrite != nClr ) return 198;
     for (int iRow = pmode->grow - 1; iRow >= 0 ; --iRow)
         {
@@ -1747,11 +1748,12 @@ int sload (FILE *fBmp)
         || (iBuff[6] != 0x80001) || (iBuff[11] != nClr)) return 25;
     int iOff = iBuff[2];
     if (iBuff[2] == 54 + 4 * nClr) iOff = -1;
-    nRead = fread (iBuff, sizeof (int), nClr, fBmp);
+    int iPal[128];                                          // 128 colours don't fit in pBuff
+    nRead = fread (iPal, sizeof (int), nClr, fBmp);
     if (nRead != nClr) return 255;
     for (int iClr = 0; iClr < nClr; ++iClr)
         {
-        clrset (iClr, 16, iBuff[iClr] & 0xFF, (iBuff[iClr] >> 8) & 0xFF, (iBuff[iClr] >> 16) & 0xFF);
+        clrset (iClr, 16, iPal[iClr] & 0xFF, (iPal[iClr] >> 8) & 0xFF, (iPal[iClr] >> 16) & 0xFF);
         }
     if (iOff > 0) fseek (fBmp, iOff, SEEK_SET);
     for (int iRow = pmode->grow - 1; iRow >= 0 ; --iRow)
