@@ -423,9 +423,11 @@ if (TARGET tinyusb_device)
       ../../src/vducmd.c
       ../../src/pico/periodic.c
       ../../src/PicoCalc/pc_lcd.c
+      ../../src/PicoCalc/pc_fonts.c
       ../../src/PicoCalc/qspi.c
       )
     target_compile_definitions(bbcbasic PUBLIC
+      -DDISP_GLYPH_CHR
       -DVDU_OUT=pclcd_out
       -DVDU_OUT_INT=pclcd_out
       -DVDU_SCROLL=pclcd_scroll

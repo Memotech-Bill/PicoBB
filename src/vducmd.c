@@ -212,7 +212,11 @@ static void dispchr (int chr)
     else
         {
         hidecsr ();
+#ifdef DISP_GLYPH_CHR
+        disp_glyph_chr (chr, &fontmap[chr >> 5][8 * (chr & 0x1F)]);
+#else
         disp_glyph (&fontmap[chr >> 5][8 * (chr & 0x1F)]);
+#endif
         showcsr ();
         }
     }
