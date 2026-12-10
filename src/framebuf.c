@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include "bbccon.h"
 #include "framebuf.h"
+#include "lfswrap.h"   // fwrite to the card, not newlib's empty fwrite
 
 #ifdef VDU_OUT
 void VDU_OUT (uint8_t *fbuf, int xp1, int yp1, int xp2, int yp2);

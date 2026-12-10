@@ -12,6 +12,11 @@
 #include "vducmd.h"
 #include "periodic.h"
 #include "qspi.h"
+#include "lfswrap.h"   // fopen and fwrite on the card, not newlib's (which has no filesystem)
+#ifdef PICOCALC_SHELL
+#include <time.h>
+#include "picocalc_shell.h"   // the clock, for screenshots' names
+#endif
 
 #include "font_tt.h"
 
@@ -1202,7 +1207,7 @@ void disp_glyph (uint8_t *pch)
     {
     int thgt = pmode->thgt << pmode->yshf;
     int yshf = pmode->yshf;
-    if (thgt > 8) ++yshf;
+    if (thgt > 10) ++yshf;      // double height only in the 16-line modes, as in framebuf.c
     int nR1 = pmode->vmgn + scrltop + thgt * ycsr;
     if (nR1 >= nwrap) nR1 -= nrow;
     int nR2 = nR1 + thgt;
@@ -1214,7 +1219,8 @@ void disp_glyph (uint8_t *pch)
     Dsp_DataOutput ();
     for (int iScan = 0; iScan < pmode->thgt; ++iScan)
         {
-        uint8_t pix = pch[iScan >> yshf];
+        int iFRow = iScan >> yshf;
+        uint8_t pix = (iFRow < 8) ? pch[iFRow] : 0;    // 8x8 glyphs: a 10-line cell's last two blank
         for (int j = 0; j < 8; ++j)
             {
             if (pix & 0x80) Dsp_WriteColour (fg, xscl);
@@ -1589,6 +1595,52 @@ int sload (FILE *fBmp)
     return 0;
     }
 
+#ifdef PICOCALC_SHELL
+// Shift+F5: /screenshots/bbcbasic-<date>_<time>.bmp when the shell's
+// clock is set, else bbcbasic-001.bmp and on, as the other PicoCalc
+// programs name theirs
+static bool shot_exists (const char *path)
+    {
+    FILE *f = fopen (path, "rb");
+    if (f == NULL) return false;
+    fclose (f);
+    return true;
+    }
+
+void prtscrn (void)
+    {
+    char sPath[64];
+    bool named = false;
+    int64_t utc_ms;
+    int offset_min;
+    mkdir ("/screenshots", 0770);
+    if (picocalc_shell_time (&utc_ms, &offset_min))
+        {
+        time_t t = (time_t)(utc_ms / 1000) + (time_t) offset_min * 60;
+        struct tm tm;
+        gmtime_r (&t, &tm);
+        char stamp[24];
+        strftime (stamp, sizeof (stamp), "%Y-%m-%d_%H%M%S", &tm);
+        snprintf (sPath, sizeof (sPath), "/screenshots/bbcbasic-%s.bmp", stamp);
+        for (int k = 2; shot_exists (sPath) && k < 100; k++)   // two in one second
+            snprintf (sPath, sizeof (sPath), "/screenshots/bbcbasic-%s-%d.bmp", stamp, k);
+        named = ! shot_exists (sPath);
+        }
+    else
+        {
+        for (int k = 1; k < 1000 && ! named; k++)
+            {
+            snprintf (sPath, sizeof (sPath), "/screenshots/bbcbasic-%03d.bmp", k);
+            named = ! shot_exists (sPath);
+            }
+        }
+    if (! named) return;
+    FILE *fBmp = fopen (sPath, "wb");
+    if (fBmp == NULL) return;
+    sdump (fBmp);
+    fclose (fBmp);
+    }
+#else
 void prtscrn (void)
     {
     static int iPrt = 0;
@@ -1604,6 +1656,7 @@ void prtscrn (void)
     sdump (fBmp);
     fclose (fBmp);
     }
+#endif
 
 static void show_buf (uint32_t addr, int nByte, uint8_t *buffer)
     {

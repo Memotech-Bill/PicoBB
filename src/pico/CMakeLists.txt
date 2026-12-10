@@ -486,7 +486,13 @@ if (TARGET tinyusb_device)
       )
     target_compile_definitions(bbcbasic PRIVATE
       -DPICO_GUI
+      -DPICOCALC_SHELL
       )
+    target_include_directories(bbcbasic PRIVATE
+      ../../picocalc-shell/include
+      )
+    target_link_libraries(bbcbasic hardware_powman) # the shell's clock
+    target_link_options(bbcbasic PRIVATE -Wl,--wrap=longjmp) # the caret under errors
   else()
     target_sources(bbcbasic PRIVATE
       ../../src/pico/zmodem.c

@@ -1135,6 +1135,7 @@ static bool LeftCycle (FILLINFO *pfi, int iXC, int iYC, int iDC, int iW)
     FCurMove (pfi, iDir, &iX, &iY, &iW);
     while (( iX != iXC ) || ( iY != iYC ))
         {
+        if ( flags & ESCFLG ) return false;     // Escape is raised by the caller
         if ( ! FCurCrit (iW) ) iW = FCurSet (pfi, iX, iY, iW);
         iDir = FCurLeft (iDir, iW);
         FCurMove (pfi, iDir, &iX, &iY, &iW);
@@ -1236,6 +1237,9 @@ static void flood (bool bEq, uint8_t tclr, int clrop, int iX, int iY)
     FillInit (&fi, &iX, &iY, &iW);
     while (true)
         {
+        // A big fill can take most of a minute on a slow screen: let Escape
+        // stop it (the error is raised when BASIC next checks for Escape)
+        if ( flags & ESCFLG ) return;
         if ( ( iW & 0x1EF ) == 0x1EF )
             {
             iW = FCurSet (&fi, iX, iY, iW);
@@ -2125,6 +2129,7 @@ static void vdu_11 (int code, int data1, int data2)
 static void vdu_12 (int code, int data1, int data2)
     {
     cls ();
+    home ();    // VDU 12 also moves the text cursor to the top left
 #if VT100_PRT
     if ( bPrint ) printf ("\033[H\033[J");
 #else
@@ -2233,7 +2238,7 @@ static void vdu_18 (int code, int data1, int data2)
 // 0x13 - SET CURPAL
 static void vdu_19 (int code, int data1, int data2)
     {
-    int pal = data1 & 0x0F;
+    int pal = data1 & cmsk;     // all the mode's colours (was & 0x0F: none past 15 in the 128-colour modes)
     int phy = ( data1 >> 8 ) & 0xFF;
     int r = ( data1 >> 16 ) & 0xFF;
     int g = ( data1 >> 24 ) & 0xFF;;

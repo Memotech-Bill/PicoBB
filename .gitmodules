@@ -5,3 +5,6 @@
 [submodule "littlefs"]
 	path = littlefs
 	url = https://github.com/littlefs-project/littlefs.git
+[submodule "picocalc-shell"]
+	path = picocalc-shell
+	url = https://github.com/BlairLeduc/picocalc-shell
