@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include "bbccon.h"
 #include "picocli.h"
+#include "lfswrap.h"   // fopen and the rest on the card (FatFs) or flash (LittleFS)
 #ifdef PICO
 #ifndef PICO_GUI
 #define HAVE_MODEM  1
@@ -38,6 +39,7 @@ void os_DISPLAY (const char *);
 void os_OUTPUT (const char *);
 #endif
 #if defined(PICO_GUI) || defined(PICO_GRAPH)
+void os_FONT (const char *);
 void os_REFRESH (const char *);
 void os_SCREENSAVE (const char *);
 #endif
@@ -55,7 +57,7 @@ static CLIFUNC excli = NULL;
 // Bisection search is used, list must be in alphabetical order
 static char *cmds[] = {
 #if defined(PICO_GUI) || defined(PICO_GRAPH)
-    "display",
+    "display", "font",
 #endif
     "lineno",
 #if ( defined(STDIO_USB) || defined(STDIO_UART) )
@@ -74,6 +76,7 @@ static void (*os_funcs[])(const char *) =
     {
 #if defined(PICO_GUI) || defined(PICO_GRAPH)
     os_DISPLAY,     // DISPLAY
+    os_FONT,        // FONT
 #endif
     os_LINENO,
 #if ( defined(STDIO_USB) || defined(STDIO_UART) )
@@ -92,6 +95,15 @@ static void (*os_funcs[])(const char *) =
     os_ZUPLOAD,     // ZUPLOAD
 #endif
     };
+
+#if defined(PICO_GUI) || defined(PICO_GRAPH)
+// BBC BASIC for SDL's *FONT loads a TrueType font from the desktop. There
+// are none here, so keep the screen mode's own font and carry on: many of
+// its examples start with one and otherwise stop with "Bad command"
+void os_FONT (const char *p)
+    {
+    }
+#endif
 
 void os_LINENO (const char *p)
     {

@@ -12,6 +12,11 @@
 #include "vducmd.h"
 #include "periodic.h"
 #include "qspi.h"
+#include "lfswrap.h"   // fopen and fwrite on the card, not newlib's (which has no filesystem)
+#ifdef PICOCALC_SHELL
+#include <time.h>
+#include "picocalc_shell.h"   // the clock, for screenshots' names
+#endif
 
 #include "font_tt.h"
 
@@ -76,10 +81,10 @@ bi_decl (bi_1pin_with_name (PICO_LCD_RST_PIN,   "LCD reset"));
 
 static const MODE modes[] = {
 // ncbt gcol grow tcol trw  vmg hmg pb nbpl ys thg
-    { 1, 320, 256,  40, 32,  32,  0,  0, 0, 0,  8},   // Mode  0
+    { 1, 640, 256,  80, 32,  32,  0,  0, 0, 0,  8},   // Mode  0
     { 2, 320, 256,  40, 32,  32,  0,  0, 0, 0,  8},   // Mode  1
     { 4, 160, 256,  20, 32,  32,  0,  0, 0, 0,  8},   // Mode  2
-    { 1, 320, 250,  40, 25,  35,  0,  0, 0, 0, 10},   // Mode  3
+    { 1, 640, 250,  80, 25,  35,  0,  0, 0, 0, 10},   // Mode  3
     { 1, 320, 256,  40, 32,  32,  0,  0, 0, 0,  8},   // Mode  4
     { 2, 160, 256,  20, 32,  32,  0,  0, 0, 0,  8},   // Mode  5
     { 1, 320, 250,  40, 25,  35,  0,  0, 0, 0, 10},   // Mode  6
@@ -89,7 +94,9 @@ static const MODE modes[] = {
     { 4, 320, 320,  40, 40,   0,  0,  0, 0, 0,  8},   // Mode  10
     { 7, 320, 320,  40, 20,   0,  0,  0, 0, 0, 16},   // Mode  11
     { 7, 320, 320,  40, 32,   0,  0,  0, 0, 0, 10},   // Mode  12
-    { 7, 320, 320,  40, 40,   0,  0,  0, 0, 0,  8}    // Mode  13
+    { 7, 320, 320,  40, 40,   0,  0,  0, 0, 0,  8},   // Mode  13
+    { 1, 320, 250,  40, 25,  35,  0,  0, 0, 0, 10},   // Mode  14 - as MODE 6
+    { 4, 320, 256,  40, 32,  32,  0,  0, 0, 0,  8}    // Mode  15 - 1280x1024 units: the VGA builds' 1280x960, and room for the examples that go higher
     };
 
 #if RGB == 16
@@ -130,12 +137,48 @@ static CLRIDX clridx[128];
 
 static const MODE *pmode;
 static int xscl = 1;                    // Horizontal pixel size
+static int xdsh = 0;                    // Shift right after scaling: MODEs 0 and 3 are 640 pixels wide, as on a BBC Micro
 static int yscl = 1;                    // Vertical pixel size
+static uint32_t gwunits = 2 * SWIDTH;   // For gsize: sets the graphics units per pixel
+static uint32_t ghunits = 2 * SHEIGHT;
+#ifdef VDU_USERMODE
+static MODE umode;                      // A mode made by VDU 23,22
+#endif
 static int scrltop = 0;                 // Top of scrolling region
 static int nrow;                        // Size of scrolling region
 static int nwrap;                       // Bottom of scrolling region
 
 static bool bBlink = false;
+
+// Text-mode fonts for characters 0x20-0x7E (pc_fonts.c, made by fonts/mkfonts.py),
+// and BBC BASIC's own 8x8 font, which draws anything else
+extern const uint8_t font_4x8[95][8];
+extern const uint8_t font_4x10[95][10];
+extern const uint8_t font_8x10[95][10];
+extern const uint8_t font_8x16[95][16];
+extern unsigned char bbcfont[];
+
+static inline int lcdx (int xp)         // A mode's x to the screen's
+    {
+    return (xp * xscl) >> xdsh;
+    }
+
+static inline int cellw (void)          // A character cell's width on the screen
+    {
+    return (8 * xscl) >> xdsh;
+    }
+
+// The current mode's own font, for a cell cw pixels wide and th high, or NULL
+// for BBC BASIC's 8x8 font
+static const uint8_t *mode_font (int cw, int th, int *pfh)
+    {
+    *pfh = th;
+    if ((cw == 4) && (th == 8))   return &font_4x8[0][0];
+    if ((cw == 4) && (th == 10))  return &font_4x10[0][0];
+    if ((cw == 8) && (th == 10))  return &font_8x10[0][0];
+    if ((cw == 8) && (th == 16))  return &font_8x16[0][0];
+    return NULL;
+    }
 
 static bool bCsrVis = false;
 static int nCsrHide = 0;
@@ -748,33 +791,87 @@ void clrset (int pal, int phy, int r, int g, int b)
     idxclr ();
     }
 
+static void scrollarea (void);
+
 const MODE *setmode (int mode)
     {
     if (( mode >= 0 ) && ( mode < sizeof (modes) / sizeof (modes[0]) ))
         {
         pmode = &modes[mode];
-        xscl = SWIDTH / pmode->gcol;
+        xdsh = 0;
+        while ((pmode->gcol >> xdsh) > SWIDTH) ++xdsh;
+        xscl = SWIDTH / (pmode->gcol >> xdsh);
         yscl = 1 << pmode->yshf;
-        // ILI9488 has 480 rows of graphics memory
-        scrltop = 0;
-        if (pmode->vmgn == 0)
-            {
-            nrow = SDEPTH;
-            nwrap = nrow;
-            LCD_ScrollArea (0, nrow, 0);
-            }
-        else
-            {
-            nrow = pmode->grow;
-            nwrap = nrow + pmode->vmgn;
-            LCD_ScrollArea (pmode->vmgn, nrow, SDEPTH - nrow - pmode->vmgn);
-            Dsp_SetAreaColour (0, 0, SWIDTH, pmode->vmgn, curpal[txtbak]);
-            Dsp_SetAreaColour (0, nwrap, SWIDTH, SHEIGHT, curpal[txtbak]);
-            }
-        LCD_Scroll (pmode->vmgn + scrltop);
+        // MODE 15 is 1280x1024 graphics units (four to a pixel), so the programs
+        // written for PicoBB's other displays (1280x960) fit; the rest are two
+        int k = (mode == 15) ? 2 : 1;
+        gwunits = k * SWIDTH;
+        ghunits = k * SHEIGHT;
+        scrollarea ();
         return pmode;
         }
     return NULL;
+    }
+
+#ifdef VDU_USERMODE
+// VDU 23,22,width;height;charx,chary,ncolours,flags: a window of its own size,
+// as BBC BASIC for SDL makes one. Width x height pixels is 2*width x 2*height
+// graphics units; a window bigger than the screen is halved, and halved again,
+// until it fits, keeping its shape, so a program drawn for a desktop window
+// shows whole. Text cells are 8 wide (4 on the screen once halved), and as
+// high as chary allows from the heights there are fonts for.
+const MODE *setusermode (int width, int height, int charx, int chary, int ncolours)
+    {
+    if (( width < 8 ) || ( height < 8 ) || ( width > 4 * SWIDTH ) || ( height > 4 * SHEIGHT )) return NULL;
+    int n = 0;                              // Times halved
+    while (( (width >> n) > SWIDTH ) || ( (height >> n) > SHEIGHT )) ++n;
+    umode.ncbt = ( ncolours <= 2 ) ? 1 : ( ncolours <= 4 ) ? 2 : ( ncolours <= 16 ) ? 4 : 7;
+    xdsh = ( n > 0 ) ? 1 : 0;               // The mode's pixels are halved onto the screen's
+    xscl = 1;
+    yscl = 1;
+    umode.gcol = ( n > 0 ) ? ( width >> (n - 1) ) : width;
+    umode.grow = height >> n;
+    int th = chary >> n;
+    th = ( th >= 16 ) ? 16 : ( th >= 10 ) ? 10 : 8;
+    umode.thgt = th;
+    umode.tcol = umode.gcol / 8;
+    umode.trow = umode.grow / th;
+    umode.vmgn = (SHEIGHT - umode.grow) / 2;
+    umode.hmgn = 0;
+    umode.nppb = 0;
+    umode.nbpl = 0;
+    umode.yshf = 0;
+    // Graphics units: 2 * width across, 2 * height down
+    int xs = ( n > 0 ) ? n : 1;             // Units per mode pixel = 2^xs
+    int ys = n + 1;                         // Units per screen row = 2^ys
+    gwunits = umode.gcol << (xs - 1);
+    ghunits = umode.grow << (ys - 1);
+    pmode = &umode;
+    Dsp_SetAreaColour (0, 0, SWIDTH, SDEPTH, 0);    // The window may not fill the screen
+    scrollarea ();
+    return pmode;
+    }
+#endif
+
+static void scrollarea (void)
+    {
+    // ILI9488 has 480 rows of graphics memory
+    scrltop = 0;
+    if (pmode->vmgn == 0)
+        {
+        nrow = SDEPTH;
+        nwrap = nrow;
+        LCD_ScrollArea (0, nrow, 0);
+        }
+    else
+        {
+        nrow = pmode->grow;
+        nwrap = nrow + pmode->vmgn;
+        LCD_ScrollArea (pmode->vmgn, nrow, SDEPTH - nrow - pmode->vmgn);
+        Dsp_SetAreaColour (0, 0, SWIDTH, pmode->vmgn, curpal[txtbak]);
+        Dsp_SetAreaColour (0, nwrap, SWIDTH, SHEIGHT, curpal[txtbak]);
+        }
+    LCD_Scroll (pmode->vmgn + scrltop);
     }
 
 void dispenable (void)
@@ -786,8 +883,8 @@ void dispenable (void)
 void dispdn (void)
     {
     int thgt = pmode->thgt << pmode->yshf;
-    int nC1 = 8 * xscl * tvl;
-    int nC2 = 8 * xscl * (tvr + 1);
+    int nC1 = cellw () * tvl;
+    int nC2 = cellw () * (tvr + 1);
     if ((tvl == 0) && (tvr == pmode->tcol - 1) && (tvt == 0) && (tvb == pmode->trow - 1))
         {
         scrltop -= thgt;
@@ -832,8 +929,8 @@ void dispdn (void)
 void dispup (void)
     {
     int thgt = pmode->thgt << pmode->yshf;
-    int nC1 = 8 * xscl * tvl;
-    int nC2 = 8 * xscl * (tvr + 1);
+    int nC1 = cellw () * tvl;
+    int nC2 = cellw () * (tvr + 1);
     if ((tvl == 0) && (tvr == pmode->tcol - 1) && (tvt == 0) && (tvb == pmode->trow - 1))
         {
         scrltop += thgt;
@@ -883,8 +980,8 @@ void cls (void)
         return;
         }
     int thgt = pmode->thgt << pmode->yshf;
-    int nC1 = 8 * xscl * tvl;
-    int nC2 = 8 * xscl * (tvr + 1);
+    int nC1 = cellw () * tvl;
+    int nC2 = cellw () * (tvr + 1);
     int nR1 = pmode->vmgn + scrltop + tvt * thgt;
     int nR2 = pmode->vmgn + scrltop + (tvb + 1) * thgt;
     if (nR1 >= nwrap) nR1 -= nrow;
@@ -1198,23 +1295,54 @@ void scrlup (void)
     showcsr ();
     }
 
-void disp_glyph (uint8_t *pch)
+// One character at the text cursor: in the mode's own font if it has one and
+// the character is printable and not redefined with VDU 23; otherwise from
+// BBC BASIC's 8x8 font (squeezed to half width in the 80-column modes)
+void disp_glyph_chr (int chr, uint8_t *pch)
     {
     int thgt = pmode->thgt << pmode->yshf;
-    int yshf = pmode->yshf;
-    if (thgt > 8) ++yshf;
+    int cw = cellw ();
+    int fh;
+    const uint8_t *pf = NULL;
+    if ((chr >= 0x20) && (chr <= 0x7E) && (memcmp (pch, &bbcfont[8 * chr], 8) == 0))
+        {
+        pf = mode_font (cw, thgt, &fh);
+        if (pf) pf += (chr - 0x20) * fh;
+        }
     int nR1 = pmode->vmgn + scrltop + thgt * ycsr;
     if (nR1 >= nwrap) nR1 -= nrow;
     int nR2 = nR1 + thgt;
-    int nC1 = 8 * xscl * xcsr;
-    int nC2 = nC1 + 8 * xscl;
+    int nC1 = cw * xcsr;
+    int nC2 = nC1 + cw;
     uint16_t bg = curpal[txtbak];
     uint16_t fg = curpal[txtfor];
+    int yshf = pmode->yshf;
+    if (thgt > 10) ++yshf;      // 8x8 glyphs double height only in the 16-line modes, as in framebuf.c
     Dsp_SetWindow (nC1, nR1, nC2, nR2);
     Dsp_DataOutput ();
     for (int iScan = 0; iScan < pmode->thgt; ++iScan)
         {
-        uint8_t pix = pch[iScan >> yshf];
+        if (pf)
+            {
+            uint8_t pix = pf[iScan];
+            for (int j = 0; j < cw; ++j)
+                {
+                Dsp_WriteColour ((pix & 0x80) ? fg : bg, 1);
+                pix <<= 1;
+                }
+            continue;
+            }
+        int iFRow = iScan >> yshf;
+        uint8_t pix = (iFRow < 8) ? pch[iFRow] : 0;    // 8x8 glyphs: a 10-line cell's last two blank
+        if (cw < 8)
+            {
+            for (int j = 0; j < 4; ++j)     // half width: a pixel for each pair
+                {
+                Dsp_WriteColour ((pix & 0xC0) ? fg : bg, 1);
+                pix <<= 2;
+                }
+            continue;
+            }
         for (int j = 0; j < 8; ++j)
             {
             if (pix & 0x80) Dsp_WriteColour (fg, xscl);
@@ -1223,6 +1351,11 @@ void disp_glyph (uint8_t *pch)
             }
         }
     Dsp_DataTerm ();
+    }
+
+void disp_glyph (uint8_t *pch)
+    {
+    disp_glyph_chr (-1, pch);
     }
 
 static inline void pixop (int op, uint16_t *fb, uint16_t cpx)
@@ -1267,8 +1400,9 @@ void hline (int clrop, int xp1, int xp2, int yp)
     if (( xp2 < gvl ) || ( xp1 > gvr )) return;
     if ( xp1 < gvl ) xp1 = gvl;
     if ( xp2 > gvr ) xp2 = gvr;
-    xp1 = xscl * xp1;
-    xp2 = xscl * (xp2 + 1);
+    xp1 = lcdx (xp1);
+    xp2 = lcdx (xp2 + 1);
+    if (xp2 <= xp1) xp2 = xp1 + 1;      // at least one pixel, where two of the mode's share one
     yp = scrltop + (yp << pmode->yshf);
     if (yp >= nrow) yp -= nrow;
     yp += pmode->vmgn;
@@ -1297,8 +1431,8 @@ void point (int clrop, uint32_t xp, uint32_t yp)
 
 void clrgraph (void)
     {
-    int cgl = xscl * gvl;
-    int cgr = xscl * gvr;
+    int cgl = lcdx (gvl);
+    int cgr = lcdx (gvr);
     int cgt = scrltop + (gvt << pmode->yshf);
     int cgb = scrltop + (gvb << pmode->yshf);
     if (cgt >= nrow)
@@ -1322,7 +1456,7 @@ void clrgraph (void)
 
 static colour_t getcolour (int xp, int yp)
     {
-    xp = xscl * xp;
+    xp = lcdx (xp);
     yp = pmode->vmgn + scrltop + (yp << pmode->yshf);
     if (yp >= nwrap) yp -= nrow;
     Dsp_SetWindow (xp, yp, xp + 1, yp + 1);
@@ -1345,28 +1479,25 @@ int get_ttx (int x, int y)
     return chr;
     }
 
+// The character at text position x, y, as BBC BASIC's 8x8 glyph for it: a
+// character drawn in the mode's own font is recognised and given its 8x8
+// glyph; anything else is read back as an 8x8 glyph
 void get_glyph (int x, int y, uint8_t *prow)
     {
-    colour_t bgclr;
+    int cw = cellw ();
+    int thgt = pmode->thgt << pmode->yshf;
+    uint16_t cell[16];
+    colour_t bgclr = 0;
     bool bFirst = true;
-    int fhgt = pmode->thgt;
-    int ystep = 1 << pmode->yshf;
-    if ( fhgt > 10 )
+    int xp = cw * x;
+    int yp = pmode->vmgn + scrltop + thgt * y;
+    for (int i = 0; i < thgt; ++i)
         {
-        fhgt >>= 1;
-        ystep <<= 1;
-        }
-    fhgt = 8;
-    x *= 8;
-    y *= pmode->thgt << pmode->yshf;
-    y += pmode->vmgn + scrltop;
-    for (int i = 0; i < fhgt; ++i)
-        {
-        *prow = 0;
-        if (y >= nwrap) y -= nrow;
-        Dsp_SetWindow (x, y, x + 8, y + 1);
+        if (yp >= nwrap) yp -= nrow;
+        cell[i] = 0;
+        Dsp_SetWindow (xp, yp, xp + cw, yp + 1);
         Dsp_DataInput ();
-        for (int j = 0; j < 8; ++j)
+        for (int j = 0; j < cw; ++j)
             {
             colour_t pclr;
             Dsp_ReadPixels (&pclr, 1);
@@ -1375,12 +1506,43 @@ void get_glyph (int x, int y, uint8_t *prow)
                 bgclr = pclr;
                 bFirst = false;
                 }
-            *prow <<= 1;
-            if ( pclr != bgclr ) *prow |= 0x01;
+            cell[i] <<= 1;
+            if ( pclr != bgclr ) cell[i] |= 0x01;
             }
         Dsp_DataTerm ();
-        y += ystep;
-        ++prow;
+        ++yp;
+        }
+    int fh;
+    const uint8_t *pf = mode_font (cw, thgt, &fh);
+    if (pf)
+        {
+        uint16_t mask = (1 << cw) - 1;
+        for (int chr = 0x20; chr <= 0x7E; ++chr, pf += fh)
+            {
+            bool bSame = true;
+            bool bInv = true;
+            for (int i = 0; i < thgt; ++i)
+                {
+                uint16_t row = pf[i] >> (8 - cw);
+                if (cell[i] != row) bSame = false;
+                if (cell[i] != (~row & mask)) bInv = false;
+                }
+            if (bSame || bInv)
+                {
+                memcpy (prow, &bbcfont[8 * chr], 8);
+                return;
+                }
+            }
+        }
+    int ystep = (thgt > 10) ? 2 : 1;
+    for (int i = 0; i < 8; ++i)
+        {
+        uint16_t row = cell[i * ystep];
+        uint8_t out = 0;
+        if (cw == 8) out = row;
+        else if (cw == 16) for (int j = 0; j < 8; ++j) out |= ((row >> (2 * j + 1)) & 1) << j;
+        else for (int j = 0; j < 4; ++j) out |= ((row >> j) & 1) ? (3 << (2 * j)) : 0;
+        prow[i] = out;
         }
     }
 
@@ -1390,17 +1552,19 @@ static void flipcsr (int xp, int yp, int ya, int yb)
     ya <<= pmode->yshf;
     yb <<= pmode->yshf;
     yp += pmode->vmgn + scrltop + ya;
-    colour_t pix[8 * xscl];
+    int cw = cellw ();
+    int lx = lcdx (xp);
+    colour_t pix[16];
     for (int i = 0; i < yb - ya + 1; ++i)
         {
         if (yp >= nwrap) yp -= nrow;
-        LCD_SetWindow (xscl * xp, yp, xscl * (xp + 8), yp + 1);
+        LCD_SetWindow (lx, yp, lx + cw, yp + 1);
         LCD_DataInput ();
-        LCD_ReadPixels (pix, 8 * xscl);
+        LCD_ReadPixels (pix, cw);
         LCD_DataTerm ();
-        for (int j = 0; j < 8 * xscl; ++j) pix[j] = ~ pix[j];
+        for (int j = 0; j < cw; ++j) pix[j] = ~ pix[j];
         LCD_DataOutput ();
-        LCD_WritePixels (pix, 8 * xscl);
+        LCD_WritePixels (pix, cw);
         LCD_DataTerm ();
         ++yp;
         }
@@ -1506,8 +1670,8 @@ static void video_periodic (void)
 
 void gsize (uint32_t *pwth, uint32_t *phgt)
     {
-    *pwth = SWIDTH;
-    *phgt = SHEIGHT;
+    *pwth = gwunits;
+    *phgt = ghunits;
     }
 
 int sdump (FILE *fBmp)
@@ -1517,11 +1681,12 @@ int sdump (FILE *fBmp)
     int nClr = 1 << pmode->ncbt;
     uint8_t pBuff[320];
     int *iBuff = (int *) pBuff;
-    iBuff[0] = 54 + 4 * nClr + pmode->grow * pmode->gcol;   // File size
+    int sw = lcdx (pmode->gcol);                            // Width on the screen
+    iBuff[0] = 54 + 4 * nClr + pmode->grow * sw;            // File size
     iBuff[1] = 0;                                           // Reserved
     iBuff[2] = 54 + 4 * nClr;                               // Offset to pixel data
     iBuff[3] = 40;                                          // BITMAPINFOHEADER size
-    iBuff[4] = pmode->gcol;                                 // Width in pixels
+    iBuff[4] = sw;                                          // Width in pixels
     iBuff[5] = pmode->grow;                                 // Height in pixels
     iBuff[6] = 0x80001;                                     // Number of colour planes (low word) + Number of bits per pixel (high word)
     iBuff[7] = 0;                                           // No compression
@@ -1540,15 +1705,15 @@ int sdump (FILE *fBmp)
     if ( nWrite != nClr ) return 198;
     for (int iRow = pmode->grow - 1; iRow >= 0 ; --iRow)
         {
-        Dsp_SetWindow (0, iRow, pmode->gcol, iRow + 1);
+        Dsp_SetWindow (0, iRow, sw, iRow + 1);
         Dsp_DataInput ();
-        for (int iCol = 0; iCol < pmode->gcol; ++iCol)
+        for (int iCol = 0; iCol < sw; ++iCol)
             {
             pBuff[iCol] = findclr (Dsp_ReadColour ());
             }
         Dsp_DataTerm ();
-        nWrite = fwrite (pBuff, 1, pmode->gcol, fBmp);
-        if ( nWrite != pmode->gcol ) return 198;
+        nWrite = fwrite (pBuff, 1, sw, fBmp);
+        if ( nWrite != sw ) return 198;
         }
     return 0;
     }
@@ -1563,7 +1728,8 @@ int sload (FILE *fBmp)
     int *iBuff = (int *) pBuff;
     nRead = fread (iBuff, sizeof (int), 13, fBmp);
     if ((nRead != 13) || (iBuff[3] != 40)) return 255;
-    if ((iBuff[4] != pmode->gcol) || (iBuff[5] != pmode->grow)
+    int sw = lcdx (pmode->gcol);
+    if ((iBuff[4] != sw) || (iBuff[5] != pmode->grow)
         || (iBuff[6] != 0x80001) || (iBuff[11] != nClr)) return 25;
     int iOff = iBuff[2];
     if (iBuff[2] == 54 + 4 * nClr) iOff = -1;
@@ -1576,11 +1742,11 @@ int sload (FILE *fBmp)
     if (iOff > 0) fseek (fBmp, iOff, SEEK_SET);
     for (int iRow = pmode->grow - 1; iRow >= 0 ; --iRow)
         {
-        Dsp_SetWindow (0, iRow, pmode->gcol, iRow + 1);
+        Dsp_SetWindow (0, iRow, sw, iRow + 1);
         Dsp_DataOutput ();
-        nRead = fread (pBuff, 1, pmode->gcol, fBmp);
-        if (nRead != pmode->gcol) return 255;
-        for (int iCol = 0; iCol < pmode->gcol; ++iCol)
+        nRead = fread (pBuff, 1, sw, fBmp);
+        if (nRead != sw) return 255;
+        for (int iCol = 0; iCol < sw; ++iCol)
             {
             Dsp_WriteColour (curpal[pBuff[iCol]], 1);
             }
@@ -1589,6 +1755,52 @@ int sload (FILE *fBmp)
     return 0;
     }
 
+#ifdef PICOCALC_SHELL
+// Shift+F5: /screenshots/bbcbasic-<date>_<time>.bmp when the shell's
+// clock is set, else bbcbasic-001.bmp and on, as the other PicoCalc
+// programs name theirs
+static bool shot_exists (const char *path)
+    {
+    FILE *f = fopen (path, "rb");
+    if (f == NULL) return false;
+    fclose (f);
+    return true;
+    }
+
+void prtscrn (void)
+    {
+    char sPath[64];
+    bool named = false;
+    int64_t utc_ms;
+    int offset_min;
+    mkdir ("/screenshots", 0770);
+    if (picocalc_shell_time (&utc_ms, &offset_min))
+        {
+        time_t t = (time_t)(utc_ms / 1000) + (time_t) offset_min * 60;
+        struct tm tm;
+        gmtime_r (&t, &tm);
+        char stamp[24];
+        strftime (stamp, sizeof (stamp), "%Y-%m-%d_%H%M%S", &tm);
+        snprintf (sPath, sizeof (sPath), "/screenshots/bbcbasic-%s.bmp", stamp);
+        for (int k = 2; shot_exists (sPath) && k < 100; k++)   // two in one second
+            snprintf (sPath, sizeof (sPath), "/screenshots/bbcbasic-%s-%d.bmp", stamp, k);
+        named = ! shot_exists (sPath);
+        }
+    else
+        {
+        for (int k = 1; k < 1000 && ! named; k++)
+            {
+            snprintf (sPath, sizeof (sPath), "/screenshots/bbcbasic-%03d.bmp", k);
+            named = ! shot_exists (sPath);
+            }
+        }
+    if (! named) return;
+    FILE *fBmp = fopen (sPath, "wb");
+    if (fBmp == NULL) return;
+    sdump (fBmp);
+    fclose (fBmp);
+    }
+#else
 void prtscrn (void)
     {
     static int iPrt = 0;
@@ -1604,6 +1816,7 @@ void prtscrn (void)
     sdump (fBmp);
     fclose (fBmp);
     }
+#endif
 
 static void show_buf (uint32_t addr, int nByte, uint8_t *buffer)
     {
