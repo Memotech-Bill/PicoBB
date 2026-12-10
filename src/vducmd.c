@@ -2754,7 +2754,11 @@ void copymove (int key)
 
 int copyread (void)
     {
+    // Take the cursors off the screen first, or the copy cursor's underline
+    // is read as part of the character
+    hidecsr ();
     int key = vgetc (0x81000000 + xccsr, 0x81000000 + yccsr);
+    showcsr ();
     copymove (137);
     return key;
     }
