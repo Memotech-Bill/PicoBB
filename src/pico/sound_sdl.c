@@ -2907,13 +2907,16 @@ static void tone (short *buffer)
 	    }
 }
 
+#define AUDIO_SILENCE   (0x8000 >> 6)   // a silent sample's level (see the dither below)
+static volatile bool bFading = false;   // snd_fadeout has the outputs
+
 // PWM Wrap Interrupt Handler (stereo, 8-fold over-sampling with dither)
 void pwm_interrupt_handler(void)
 {
     static unsigned short dither[8] = {0x8034, 0x8004, 0x8024, 0x8014, 0x803C, 0x800C, 0x802C, 0x801C};
     short *wav_ptr = waves + ((hwo >> 3) * 2);
     pwm_clear_irq(pwm_gpio_to_slice_num(AUDIO_PIN_L));
-    if (waves == NULL) return;
+    if ((waves == NULL) || bFading) return;
     pwm_set_gpio_level(AUDIO_PIN_L, (*(wav_ptr + 0) + dither[hwo & 7]) >> 6);
     pwm_set_gpio_level(AUDIO_PIN_R, (*(wav_ptr + 1) + dither[hwo & 7]) >> 6);
     hwo++;
@@ -2956,6 +2959,15 @@ void core1_entry(void) {
     pwm_set_counter(audio_pin_slice_R, 0);
     pwm_set_counter(audio_pin_slice_L, 0);
 
+    // Silence is the outputs at half level: rise to it gently, or the
+    // speakers click (the interrupt handler starts there)
+    for (int level = 0; level <= AUDIO_SILENCE; level += 4)
+      {
+        pwm_set_gpio_level(AUDIO_PIN_R, level);
+        pwm_set_gpio_level(AUDIO_PIN_L, level);
+        busy_wait_us(250);
+      }
+
     // set the interrupt handler function and enable it:
     irq_set_exclusive_handler(PWM_IRQ_WRAP, pwm_interrupt_handler);
     irq_set_enabled(PWM_IRQ_WRAP, true);
@@ -2979,6 +2991,20 @@ void core1_entry(void) {
 		if (wav_writeptr >= AUDIO_TOTAL)
 			wav_writeptr = 0;
 	    }
+      }
+}
+
+// Before a restart: stop the sound and fall from half level to nothing
+// gently, or the speakers click
+void snd_fadeout (void)
+{
+    bFading = true;
+    busy_wait_us(20);       // let a sample in progress finish
+    for (int level = AUDIO_SILENCE; level >= 0; level -= 4)
+      {
+        pwm_set_gpio_level(AUDIO_PIN_R, level);
+        pwm_set_gpio_level(AUDIO_PIN_L, level);
+        busy_wait_us(250);
       }
 }
 

@@ -147,6 +147,9 @@ void scrlup (void);
 void cls ();
 void disp_ttx (char chr);
 void disp_glyph (uint8_t *pch);
+#ifdef DISP_GLYPH_CHR
+void disp_glyph_chr (int chr, uint8_t *pch);  // the character too, for drivers with fonts of their own
+#endif
 void point (int clrop, uint32_t xp, uint32_t yp);
 void hline (int clrop, int xp1, int xp2, int yp);
 void clrgraph (void);

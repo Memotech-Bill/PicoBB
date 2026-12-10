@@ -77,7 +77,7 @@ PRINT "3: WPA2_MIXED_PSK"
 PRINT "4: WPA3_SAE_AES_PSK"
 PRINT "5: WPA3_WPA2_AES_PSK"
 INPUT "Select method", auth%
-IF auth% <= UBOUND(authlist%()) THEN auth% = authlist%(auth%)
+IF auth% <= DIM(authlist%(),1) THEN auth% = authlist%(auth%)
 LOCAL ccode$, cc1%, cc2%
 INPUT "Country Code (2 letters)", ccode$
 cc1% = ASC(LEFT$(ccode$, 1))
@@ -98,10 +98,10 @@ LOCAL chan%, err%, auth%, ssid$, pwd$
 PROC__socklib_initheap(N%)
 chan% = OPENIN("wifi.cfg")
 IF chan% = 0 THEN
-PROC__socklib_wifi_cfg(ssid$, pwd$, ccode%, auth%)
+PROC__socklib_wifi_cfg(ssid$, pwd$, auth%, ccode%)
 ELSE
 ccode% = 0
-ON ERROR LOCAL IF ccode% = 0 THEN PROC__socklib_wifi_cfg(ssid$, pwd$, ccode%, auth%) ELSE auth% = &00400004
+ON ERROR LOCAL IF ccode% = 0 THEN PROC__socklib_wifi_cfg(ssid$, pwd$, auth%, ccode%) ELSE auth% = &00400004
 INPUT#chan%, ssid$, pwd$, ccode%, auth%
 RESTORE ERROR
 ENDIF
